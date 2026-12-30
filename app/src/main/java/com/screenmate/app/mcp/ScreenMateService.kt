@@ -192,7 +192,7 @@ class ScreenMateService : Service(), McpBridge {
             showCapture = true,
             nextLabel = nextLabel,
             showDone = true,
-            autoDismissMs = 0L
+            autoDismissMs = if (step == null) 4500L else 0L
         )
     }
 
@@ -290,7 +290,7 @@ class ScreenMateService : Service(), McpBridge {
             showCapture = captureAction,
             nextLabel = null,
             showDone = doneAction,
-            autoDismissMs = 10000L
+            autoDismissMs = 6000L
         )
         AppStore.updateRuntime { it.copy(statusLog = "已发送横幅：$title") }
         return JSONObject()

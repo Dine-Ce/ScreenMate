@@ -10,6 +10,8 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.screenmate.app.data.AppStore
@@ -46,6 +48,12 @@ class ScreenCaptureManager(private val context: Context) {
             densityDpi = metrics.densityDpi
 
             val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            mp.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    stop()
+                }
+            }, Handler(Looper.getMainLooper()))
+
             val vd = mp.createVirtualDisplay(
                 "ScreenMateCapture",
                 width,
@@ -56,11 +64,6 @@ class ScreenCaptureManager(private val context: Context) {
                 null,
                 null
             )
-            mp.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() {
-                    stop()
-                }
-            }, null)
 
             projection = mp
             imageReader = reader

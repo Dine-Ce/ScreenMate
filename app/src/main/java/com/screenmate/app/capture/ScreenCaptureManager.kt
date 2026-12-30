@@ -67,8 +67,8 @@ class ScreenCaptureManager(private val context: Context) {
             virtualDisplay = vd
             AppStore.updateRuntime { it.copy(hasProjectionPermission = true, statusLog = "录屏通道已就绪") }
             true
-        }.getOrElse {
-            AppStore.updateRuntime { it.copy(hasProjectionPermission = false, statusLog = "录屏启动失败: ${it.message}") }
+        }.getOrElse { err ->
+            AppStore.updateRuntime { it.copy(hasProjectionPermission = false, statusLog = "录屏启动失败: ${err.message}") }
             false
         }
     }

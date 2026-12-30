@@ -46,8 +46,8 @@ class LocalMcpServer(private val bridge: McpBridge) {
             }
             AppStore.updateRuntime { it.copy(mcpRunning = true, statusLog = "本地 MCP 已监听 127.0.0.1:$port") }
             true
-        }.getOrElse {
-            AppStore.updateRuntime { it.copy(mcpRunning = false, statusLog = "MCP 启动失败: ${it.message}") }
+        }.getOrElse { err ->
+            AppStore.updateRuntime { it.copy(mcpRunning = false, statusLog = "MCP 启动失败: ${err.message}") }
             false
         }
     }

@@ -25,6 +25,7 @@ interface McpBridge {
     fun getWatchStatus(): JSONObject
     fun stopWatchSession(): JSONObject
     fun getWatchRecap(sessionId: String?, includeKeyFrames: Boolean): Pair<JSONObject, List<File>>
+    fun promptStepAndWait(title: String, message: String, buttonLabel: String, timeoutSec: Int, captureOnConfirm: Boolean): Pair<JSONObject, ByteArray?>
 }
 
 class LocalMcpServer(private val bridge: McpBridge) {
@@ -61,7 +62,7 @@ class LocalMcpServer(private val bridge: McpBridge) {
 
     private fun handleClient(socket: Socket) {
         socket.use { s ->
-            s.soTimeout = 15000
+            s.soTimeout = 180000
             val input = BufferedInputStream(s.getInputStream())
             val headerBytes = ByteArrayOutputStream()
             var prev = 0
@@ -299,6 +300,25 @@ class LocalMcpServer(private val bridge: McpBridge) {
             )
             "get_watch_status" -> textResult(bridge.getWatchStatus())
             "stop_watch_session" -> textResult(bridge.stopWatchSession())
+            "prompt_step_and_wait" -> {
+                val (meta, jpeg) = bridge.promptStepAndWait(
+                    title = args.optString("title", "下一步指引"),
+                    message = args.optString("message", ""),
+                    buttonLabel = args.optString("button_label", "做好了·截屏"),
+                    timeoutSec = args.optInt("timeout_sec", 90).coerceIn(10, 150),
+                    captureOnConfirm = args.optBoolean("capture_on_confirm", true)
+                )
+                val content = JSONArray().put(JSONObject().put("type", "text").put("text", meta.toString(2)))
+                if (jpeg != null) {
+                    content.put(
+                        JSONObject()
+                            .put("type", "image")
+                            .put("data", Base64.encodeToString(jpeg, Base64.NO_WRAP))
+                            .put("mimeType", "image/jpeg")
+                    )
+                }
+                JSONObject().put("content", content)
+            }
             "get_watch_recap" -> {
                 val includeFrames = args.optBoolean("include_key_frames", false)
                 val (meta, files) = bridge.getWatchRecap(
@@ -411,6 +431,19 @@ class LocalMcpServer(private val bridge: McpBridge) {
             )
             .put(tool("get_watch_status", "查询模式二悬浮球看屏剩余时间与弹幕计数。"))
             .put(tool("stop_watch_session", "结束当前模式二悬浮球看屏并结算记录。"))
+            .put(
+                tool(
+                    "prompt_step_and_wait",
+                    "实时分步交互：在屏幕顶层弹出毛玻璃横幅并等待玩家操作完成点击按钮，点击后立刻截屏并把图片实时返回给当前轮次，便于你看完画面立刻决定下一步。",
+                    JSONObject()
+                        .put("title", prop("string", "横幅标题"))
+                        .put("message", prop("string", "这一步让玩家做什么"))
+                        .put("button_label", prop("string", "确认按钮文案，默认「做好了·截屏」"))
+                        .put("timeout_sec", prop("integer", "最长等待秒数(10-150，默认90)"))
+                        .put("capture_on_confirm", prop("boolean", "玩家点按钮时是否自动截屏返回，默认true")),
+                    listOf("message")
+                )
+            )
             .put(
                 tool(
                     "get_watch_recap",

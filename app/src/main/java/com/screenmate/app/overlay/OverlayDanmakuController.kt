@@ -201,6 +201,123 @@ class OverlayDanmakuController(
         }
     }
 
+    fun showInteractiveStepBanner(
+        title: String,
+        message: String,
+        confirmLabel: String,
+        onConfirm: () -> Unit,
+        onCancel: () -> Unit
+    ) {
+        mainHandler.post {
+            if (!canDraw()) {
+                onCancel()
+                return@post
+            }
+            hideBannerInternal()
+            val dark = isDark()
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(24).toFloat()
+                    setColor(if (dark) Color.parseColor("#E61B1F29") else Color.parseColor("#ECF7F8FC"))
+                    setStroke(dp(1), if (dark) Color.parseColor("#66E8C8D8") else Color.parseColor("#E6FFFFFF"))
+                }
+                elevation = dp(10).toFloat()
+                alpha = 0f
+            }
+
+            val topRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val iconBmp = TaskNotificationHelper.loadDisplayIconBitmap(context, 128)
+            if (iconBmp != null) {
+                val iv = ImageView(context).apply {
+                    setImageBitmap(iconBmp)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    clipToOutline = true
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: android.graphics.Outline) {
+                            outline.setRoundRect(0, 0, view.width, view.height, dp(12).toFloat())
+                        }
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                        rightMargin = dp(10)
+                    }
+                }
+                topRow.addView(iv)
+            }
+
+            val textCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val titleView = TextView(context).apply {
+                text = title
+                textSize = 13.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(if (dark) Color.parseColor("#F5EFF4") else Color.parseColor("#282C36"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val msgView = TextView(context).apply {
+                text = message
+                textSize = 12.5f
+                setTextColor(if (dark) Color.parseColor("#CFCBD5") else Color.parseColor("#525866"))
+                maxLines = 4
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, 0)
+            }
+            textCol.addView(titleView)
+            textCol.addView(msgView)
+            topRow.addView(textCol)
+            card.addView(topRow)
+
+            val btnRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                setPadding(0, dp(10), 0, 0)
+            }
+            btnRow.addView(makeChip("跳过", dark) {
+                hideBannerInternal()
+                onCancel()
+            })
+            btnRow.addView(makeChip(confirmLabel.ifBlank { "做好了·截屏" }, dark) {
+                hideBannerInternal()
+                onConfirm()
+            })
+            card.addView(btnRow)
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = dp(42)
+            }
+
+            val wrapper = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), 0, dp(14), 0)
+                addView(
+                    card,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                )
+            }
+            wm.addView(wrapper, params)
+            bannerView = wrapper
+            card.animate().alpha(1f).setDuration(220).start()
+        }
+    }
+
     fun hideOverlayBanner() {
         mainHandler.post { hideBannerInternal() }
     }

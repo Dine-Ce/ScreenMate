@@ -28,6 +28,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class ScreenMateService : Service(), McpBridge {
 
@@ -493,6 +496,75 @@ class ScreenMateService : Service(), McpBridge {
             .put("status", s.status)
             .put("timeline", timelineArr)
         return meta to frames.takeLast(3)
+    }
+
+    override fun promptStepAndWait(
+        title: String,
+        message: String,
+        buttonLabel: String,
+        timeoutSec: Int,
+        captureOnConfirm: Boolean
+    ): Pair<JSONObject, ByteArray?> {
+        if (!overlayController.canDraw()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "overlay_permission_missing")
+                .put("hint", "请先在 ScreenMate 开启悬浮窗权限") to null
+        }
+        val latch = CountDownLatch(1)
+        val decision = AtomicReference("timeout")
+
+        AppStore.updateRuntime { it.copy(statusLog = "等待操作：$title") }
+        overlayController.showInteractiveStepBanner(
+            title = title,
+            message = message,
+            confirmLabel = buttonLabel,
+            onConfirm = {
+                decision.set("confirmed")
+                latch.countDown()
+            },
+            onCancel = {
+                decision.set("cancelled")
+                latch.countDown()
+            }
+        )
+
+        val completed = runCatching {
+            latch.await(timeoutSec.toLong(), TimeUnit.SECONDS)
+        }.getOrDefault(false)
+
+        if (!completed) {
+            overlayController.hideOverlayBanner()
+            AppStore.updateRuntime { it.copy(statusLog = "等待超时：$title") }
+            return JSONObject()
+                .put("ok", false)
+                .put("status", "timeout")
+                .put("title", title) to null
+        }
+
+        val status = decision.get()
+        if (status != "confirmed") {
+            AppStore.updateRuntime { it.copy(statusLog = "已跳过：$title") }
+            return JSONObject()
+                .put("ok", true)
+                .put("status", status)
+                .put("title", title) to null
+        }
+
+        var jpeg: ByteArray? = null
+        if (captureOnConfirm) {
+            runCatching { Thread.sleep(220L) }
+            jpeg = captureManager.captureJpeg()
+            jpeg?.let { captureManager.saveJpegToCache("step", it) }
+        }
+        AppStore.updateRuntime { it.copy(statusLog = "已回传画面：$title") }
+        val meta = JSONObject()
+            .put("ok", true)
+            .put("status", "confirmed")
+            .put("title", title)
+            .put("captured", jpeg != null)
+            .put("captured_at", System.currentTimeMillis() / 1000L)
+        return meta to jpeg
     }
 
     override fun onDestroy() {

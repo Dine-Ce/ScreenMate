@@ -57,7 +57,9 @@ class ScreenMateService : Service(), McpBridge {
         overlayController = OverlayDanmakuController(
             context = this,
             onSendReply = { text -> handleUserDanmakuReply(text) },
-            onCaptureClick = { captureForActiveTask("悬浮球手动截屏") },
+            onCaptureClick = { captureForActiveTask("悬浮横幅截屏") },
+            onNextStepClick = { advanceGuidedTask() },
+            onDoneTaskClick = { endGuidedTask(null, false) },
             onStopWatchClick = { stopWatchSession() }
         )
         mcpServer = LocalMcpServer(this)
@@ -169,7 +171,29 @@ class ScreenMateService : Service(), McpBridge {
         val updated = task.copy(currentStepIndex = task.currentStepIndex + 1)
         AppStore.tasks[tid] = updated
         TaskNotificationHelper.showGuidedStepBanner(this, updated)
+        showGuidedOverlayBanner(updated)
         AppStore.refreshSnapshots()
+    }
+
+    private fun showGuidedOverlayBanner(task: GuidedTask) {
+        val step = task.steps.getOrNull(task.currentStepIndex)
+        val title = if (step != null) {
+            "${task.title} (${task.currentStepIndex + 1}/${task.steps.size})"
+        } else {
+            "${task.title} · 已完成"
+        }
+        val msg = step?.instruction ?: task.returnHint
+        val nextLabel = if (step != null && task.currentStepIndex < task.steps.lastIndex) {
+            step.buttonLabel.ifBlank { "下一步" }
+        } else null
+        overlayController.showOverlayBanner(
+            title = title,
+            message = msg,
+            showCapture = true,
+            nextLabel = nextLabel,
+            showDone = true,
+            autoDismissMs = 0L
+        )
     }
 
     override fun getStatusJson(): JSONObject {
@@ -240,6 +264,7 @@ class ScreenMateService : Service(), McpBridge {
         AppStore.tasks[task.taskId] = task
         AppStore.latestTaskId = task.taskId
         TaskNotificationHelper.showGuidedStepBanner(this, task)
+        showGuidedOverlayBanner(task)
         AppStore.updateRuntime { it.copy(statusLog = "模式一任务已启动：$title") }
         AppStore.refreshSnapshots()
         return JSONObject()
@@ -259,6 +284,14 @@ class ScreenMateService : Service(), McpBridge {
         val tid = AppStore.latestTaskId
         tid?.let { AppStore.tasks[it]?.banners?.add("$title: $message") }
         TaskNotificationHelper.showCustomBanner(this, title, message, captureAction, doneAction)
+        overlayController.showOverlayBanner(
+            title = title,
+            message = message,
+            showCapture = captureAction,
+            nextLabel = null,
+            showDone = doneAction,
+            autoDismissMs = 10000L
+        )
         AppStore.updateRuntime { it.copy(statusLog = "已发送横幅：$title") }
         return JSONObject()
             .put("ok", true)
@@ -307,6 +340,7 @@ class ScreenMateService : Service(), McpBridge {
         }
         AppStore.tasks[task.taskId] = finished
         TaskNotificationHelper.cancelBanner(this)
+        overlayController.hideOverlayBanner()
         AppStore.updateRuntime { it.copy(statusLog = "模式一任务已结束") }
         AppStore.refreshSnapshots()
         return JSONObject().put("ok", true).put("task_id", task.taskId).put("status", "finished")
@@ -423,7 +457,7 @@ class ScreenMateService : Service(), McpBridge {
     override fun stopWatchSession(): JSONObject {
         watchJob?.cancel()
         watchJob = null
-        overlayController.hideAll()
+        overlayController.hideWatchOverlay()
         val sid = AppStore.activeWatchId
         val s = sid?.let { AppStore.watchSessions[it] }
             ?: return JSONObject().put("ok", false).put("error", "no_active_watch")

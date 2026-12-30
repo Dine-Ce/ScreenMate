@@ -9,20 +9,25 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.screenmate.app.capture.TaskNotificationHelper
 import com.screenmate.app.data.AppStore
 
 class OverlayDanmakuController(
     private val context: Context,
     private val onSendReply: (String) -> Unit,
     private val onCaptureClick: () -> Unit,
+    private val onNextStepClick: () -> Unit,
+    private val onDoneTaskClick: () -> Unit,
     private val onStopWatchClick: () -> Unit
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -32,6 +37,8 @@ class OverlayDanmakuController(
     private var orbParams: WindowManager.LayoutParams? = null
     private var danmakuContainer: LinearLayout? = null
     private var replyPanel: LinearLayout? = null
+    private var bannerView: LinearLayout? = null
+    private var bannerHideRunnable: Runnable? = null
 
     private fun dp(v: Int): Int {
         return TypedValue.applyDimension(
@@ -52,20 +59,180 @@ class OverlayDanmakuController(
 
     fun canDraw(): Boolean = Settings.canDrawOverlays(context)
 
+    private fun isDark(): Boolean = AppStore.settings.value.darkTheme
+
+    fun showOverlayBanner(
+        title: String,
+        message: String,
+        showCapture: Boolean,
+        nextLabel: String? = null,
+        showDone: Boolean = true,
+        autoDismissMs: Long = 0L
+    ) {
+        mainHandler.post {
+            if (!canDraw()) return@post
+            hideBannerInternal()
+            val dark = isDark()
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(24).toFloat()
+                    setColor(if (dark) Color.parseColor("#E61B1F29") else Color.parseColor("#ECF7F8FC"))
+                    setStroke(dp(1), if (dark) Color.parseColor("#66E8C8D8") else Color.parseColor("#E6FFFFFF"))
+                }
+                elevation = dp(10).toFloat()
+                alpha = 0f
+            }
+
+            val topRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val iconBmp = TaskNotificationHelper.loadDisplayIconBitmap(context, 128)
+            if (iconBmp != null) {
+                val iv = ImageView(context).apply {
+                    setImageBitmap(iconBmp)
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    clipToOutline = true
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: android.graphics.Outline) {
+                            outline.setRoundRect(0, 0, view.width, view.height, dp(12).toFloat())
+                        }
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                        rightMargin = dp(10)
+                    }
+                }
+                topRow.addView(iv)
+            }
+
+            val textCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val titleView = TextView(context).apply {
+                text = title
+                textSize = 13.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(if (dark) Color.parseColor("#F5EFF4") else Color.parseColor("#282C36"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val msgView = TextView(context).apply {
+                text = message
+                textSize = 12.5f
+                setTextColor(if (dark) Color.parseColor("#CFCBD5") else Color.parseColor("#525866"))
+                maxLines = 4
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, 0)
+            }
+            textCol.addView(titleView)
+            textCol.addView(msgView)
+            topRow.addView(textCol)
+
+            val closeBtn = TextView(context).apply {
+                text = "✕"
+                textSize = 13f
+                setTextColor(if (dark) Color.parseColor("#A4A0AE") else Color.parseColor("#828899"))
+                setPadding(dp(8), dp(4), dp(4), dp(4))
+                setOnClickListener { hideBannerInternal() }
+            }
+            topRow.addView(closeBtn)
+            card.addView(topRow)
+
+            if (showCapture || !nextLabel.isNullOrBlank() || showDone) {
+                val btnRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.END
+                    setPadding(0, dp(10), 0, 0)
+                }
+                if (showCapture) {
+                    btnRow.addView(makeChip("截屏", dark) {
+                        onCaptureClick()
+                    })
+                }
+                if (!nextLabel.isNullOrBlank()) {
+                    btnRow.addView(makeChip(nextLabel, dark) {
+                        onNextStepClick()
+                    })
+                }
+                if (showDone) {
+                    btnRow.addView(makeChip("完成", dark) {
+                        hideBannerInternal()
+                        onDoneTaskClick()
+                    })
+                }
+                card.addView(btnRow)
+            }
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                y = dp(42)
+            }
+
+            val wrapper = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), 0, dp(14), 0)
+                addView(
+                    card,
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                )
+            }
+            wm.addView(wrapper, params)
+            bannerView = wrapper
+            card.animate().alpha(1f).setDuration(220).start()
+
+            if (autoDismissMs > 0L) {
+                val r = Runnable { hideBannerInternal() }
+                bannerHideRunnable = r
+                mainHandler.postDelayed(r, autoDismissMs)
+            }
+        }
+    }
+
+    fun hideOverlayBanner() {
+        mainHandler.post { hideBannerInternal() }
+    }
+
+    private fun hideBannerInternal() {
+        bannerHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        bannerHideRunnable = null
+        runCatching { bannerView?.let { wm.removeView(it) } }
+        bannerView = null
+    }
+
     fun showWatchOverlay() {
         mainHandler.post {
             if (!canDraw()) return@post
-            hideAllInternal()
+            hideWatchInternal()
             createDanmakuContainer()
             createOrb()
         }
     }
 
-    fun hideAll() {
-        mainHandler.post { hideAllInternal() }
+    fun hideWatchOverlay() {
+        mainHandler.post { hideWatchInternal() }
     }
 
-    private fun hideAllInternal() {
+    fun hideAll() {
+        mainHandler.post {
+            hideWatchInternal()
+            hideBannerInternal()
+        }
+    }
+
+    private fun hideWatchInternal() {
         runCatching { replyPanel?.let { wm.removeView(it) } }
         runCatching { orbView?.let { wm.removeView(it) } }
         runCatching { danmakuContainer?.let { wm.removeView(it) } }
@@ -73,8 +240,6 @@ class OverlayDanmakuController(
         orbView = null
         danmakuContainer = null
     }
-
-    private fun isDark(): Boolean = AppStore.settings.value.darkTheme
 
     private fun createDanmakuContainer() {
         val container = LinearLayout(context).apply {
@@ -92,7 +257,7 @@ class OverlayDanmakuController(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            y = dp(74)
+            y = dp(156)
         }
         wm.addView(container, params)
         danmakuContainer = container
@@ -124,7 +289,7 @@ class OverlayDanmakuController(
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(18)
-            y = dp(240)
+            y = dp(260)
         }
 
         var initX = 0

@@ -1,0 +1,424 @@
+package com.screenmate.app.mcp
+
+import android.util.Base64
+import com.screenmate.app.data.AppStore
+import com.screenmate.app.data.GuidedStep
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+interface McpBridge {
+    fun getStatusJson(): JSONObject
+    fun captureNow(note: String): Pair<JSONObject, ByteArray?>
+    fun startGuidedTask(title: String, targetApp: String, steps: List<GuidedStep>, returnHint: String): JSONObject
+    fun pushBanner(title: String, message: String, captureAction: Boolean, doneAction: Boolean): JSONObject
+    fun getTaskCaptures(taskId: String?, includeImages: Boolean, maxImages: Int): Pair<JSONObject, List<File>>
+    fun endGuidedTask(taskId: String?, clearCaptures: Boolean): JSONObject
+    fun startWatchSession(durationMinutes: Int, presetId: String?, contextBrief: String, intervalSec: Int): JSONObject
+    fun getWatchStatus(): JSONObject
+    fun stopWatchSession(): JSONObject
+    fun getWatchRecap(sessionId: String?, includeKeyFrames: Boolean): Pair<JSONObject, List<File>>
+}
+
+class LocalMcpServer(private val bridge: McpBridge) {
+    private val running = AtomicBoolean(false)
+    private var serverSocket: ServerSocket? = null
+    private val pool = Executors.newCachedThreadPool()
+
+    fun start(port: Int): Boolean {
+        stop()
+        return runCatching {
+            val ss = ServerSocket(port, 32, InetAddress.getByName("127.0.0.1"))
+            serverSocket = ss
+            running.set(true)
+            pool.execute {
+                while (running.get()) {
+                    val client = runCatching { ss.accept() }.getOrNull() ?: break
+                    pool.execute { handleClient(client) }
+                }
+            }
+            AppStore.updateRuntime { it.copy(mcpRunning = true, statusLog = "本地 MCP 已监听 127.0.0.1:$port") }
+            true
+        }.getOrElse {
+            AppStore.updateRuntime { it.copy(mcpRunning = false, statusLog = "MCP 启动失败: ${it.message}") }
+            false
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        runCatching { serverSocket?.close() }
+        serverSocket = null
+        AppStore.updateRuntime { it.copy(mcpRunning = false) }
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { s ->
+            s.soTimeout = 15000
+            val input = BufferedInputStream(s.getInputStream())
+            val headerBytes = ByteArrayOutputStream()
+            var prev = 0
+            var state = 0
+            while (true) {
+                val b = input.read()
+                if (b == -1) return
+                headerBytes.write(b)
+                state = when {
+                    state == 0 && b == '\r'.code -> 1
+                    state == 1 && b == '\n'.code -> 2
+                    state == 2 && b == '\r'.code -> 3
+                    state == 3 && b == '\n'.code -> 4
+                    else -> 0
+                }
+                if (state == 4 || headerBytes.size() > 32768) break
+                prev = b
+            }
+            val headerText = headerBytes.toString("UTF-8")
+            val lines = headerText.split("\r\n")
+            if (lines.isEmpty()) return
+            val parts = lines[0].split(" ")
+            if (parts.size < 2) return
+            val method = parts[0].uppercase()
+            val path = parts[1].substringBefore("?")
+
+            val headers = HashMap<String, String>()
+            for (i in 1 until lines.size) {
+                val idx = lines[i].indexOf(':')
+                if (idx > 0) {
+                    headers[lines[i].substring(0, idx).trim().lowercase()] =
+                        lines[i].substring(idx + 1).trim()
+                }
+            }
+
+            if (method == "OPTIONS") {
+                writeResponse(s, 204, "")
+                return
+            }
+
+            if (method == "GET" && path == "/health") {
+                val body = JSONObject()
+                    .put("ok", true)
+                    .put("service", JSONObject().put("name", "screenmate-local-mcp").put("version", "1.0.0"))
+                    .toString()
+                writeResponse(s, 200, body)
+                return
+            }
+
+            if (method != "POST" || path != "/mcp") {
+                writeResponse(s, 404, JSONObject().put("error", "not_found").toString())
+                return
+            }
+
+            val expectedToken = AppStore.settings.value.mcpToken.trim()
+            if (expectedToken.isNotEmpty()) {
+                val auth = headers["authorization"] ?: ""
+                if (auth != "Bearer $expectedToken") {
+                    writeResponse(s, 401, JSONObject().put("error", "unauthorized").toString())
+                    return
+                }
+            }
+
+            val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+            val bodyBuf = ByteArray(contentLength)
+            var offset = 0
+            while (offset < contentLength) {
+                val read = input.read(bodyBuf, offset, contentLength - offset)
+                if (read <= 0) break
+                offset += read
+            }
+            val req = runCatching { JSONObject(String(bodyBuf, 0, offset, Charsets.UTF_8)) }.getOrNull()
+            if (req == null) {
+                val err = JSONObject()
+                    .put("jsonrpc", "2.0")
+                    .put("id", JSONObject.NULL)
+                    .put("error", JSONObject().put("code", -32700).put("message", "Parse error"))
+                    .toString()
+                writeResponse(s, 400, err)
+                return
+            }
+
+            val reqId = req.opt("id") ?: JSONObject.NULL
+            val rpcMethod = req.optString("method", "")
+            val params = req.optJSONObject("params") ?: JSONObject()
+
+            if (rpcMethod == "notifications/initialized") {
+                writeResponse(s, 202, "")
+                return
+            }
+
+            val resp = when (rpcMethod) {
+                "initialize" -> jsonRpcResult(
+                    reqId,
+                    JSONObject()
+                        .put("protocolVersion", "2025-03-26")
+                        .put("capabilities", JSONObject().put("tools", JSONObject().put("listChanged", false)))
+                        .put("serverInfo", JSONObject().put("name", "screenmate-local-mcp").put("version", "1.0.0"))
+                )
+                "ping" -> jsonRpcResult(reqId, JSONObject())
+                "tools/list" -> jsonRpcResult(reqId, JSONObject().put("tools", toolSchemas()))
+                "tools/call" -> {
+                    val name = params.optString("name", "")
+                    val args = params.optJSONObject("arguments") ?: JSONObject()
+                    jsonRpcResult(reqId, dispatchTool(name, args))
+                }
+                else -> JSONObject()
+                    .put("jsonrpc", "2.0")
+                    .put("id", reqId)
+                    .put("error", JSONObject().put("code", -32601).put("message", "Method not found: $rpcMethod"))
+            }
+            writeResponse(s, 200, resp.toString())
+        }
+    }
+
+    private fun writeResponse(socket: Socket, code: Int, body: String) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val statusText = when (code) {
+            200 -> "OK"
+            202 -> "Accepted"
+            204 -> "No Content"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            else -> "Not Found"
+        }
+        val header = buildString {
+            append("HTTP/1.1 $code $statusText\r\n")
+            append("Content-Type: application/json; charset=utf-8\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Access-Control-Allow-Headers: Content-Type, Authorization\r\n")
+            append("Content-Length: ${bytes.size}\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        val out = socket.getOutputStream()
+        out.write(header.toByteArray(Charsets.UTF_8))
+        if (bytes.isNotEmpty()) out.write(bytes)
+        out.flush()
+    }
+
+    private fun jsonRpcResult(id: Any, result: JSONObject): JSONObject {
+        return JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", id)
+            .put("result", result)
+    }
+
+    private fun textResult(obj: JSONObject): JSONObject {
+        val content = JSONArray().put(JSONObject().put("type", "text").put("text", obj.toString(2)))
+        return JSONObject().put("content", content)
+    }
+
+    private fun dispatchTool(name: String, args: JSONObject): JSONObject {
+        return when (name) {
+            "get_companion_status" -> textResult(bridge.getStatusJson())
+            "capture_now" -> {
+                val (meta, jpeg) = bridge.captureNow(args.optString("note", ""))
+                val content = JSONArray().put(JSONObject().put("type", "text").put("text", meta.toString()))
+                if (jpeg != null) {
+                    content.put(
+                        JSONObject()
+                            .put("type", "image")
+                            .put("data", Base64.encodeToString(jpeg, Base64.NO_WRAP))
+                            .put("mimeType", "image/jpeg")
+                    )
+                }
+                JSONObject().put("content", content)
+            }
+            "start_guided_task" -> {
+                val stepsArr = args.optJSONArray("steps") ?: JSONArray()
+                val steps = mutableListOf<GuidedStep>()
+                for (i in 0 until stepsArr.length()) {
+                    val item = stepsArr.optJSONObject(i) ?: continue
+                    steps.add(
+                        GuidedStep(
+                            instruction = item.optString("instruction", ""),
+                            captureOnDone = item.optBoolean("capture_on_done", true),
+                            buttonLabel = item.optString("button_label", "下一步")
+                        )
+                    )
+                }
+                textResult(
+                    bridge.startGuidedTask(
+                        title = args.optString("title", "分步引导"),
+                        targetApp = args.optString("target_app", ""),
+                        steps = steps,
+                        returnHint = args.optString("return_hint", "完成后回到聊天框一起看")
+                    )
+                )
+            }
+            "push_banner" -> textResult(
+                bridge.pushBanner(
+                    title = args.optString("title", "新提示"),
+                    message = args.optString("message", ""),
+                    captureAction = args.optBoolean("capture_action", true),
+                    doneAction = args.optBoolean("done_action", false)
+                )
+            )
+            "get_task_captures" -> {
+                val includeImages = args.optBoolean("include_images", true)
+                val maxImages = args.optInt("max_images", 5).coerceIn(1, 10)
+                val (meta, files) = bridge.getTaskCaptures(
+                    taskId = args.optString("task_id", "").ifBlank { null },
+                    includeImages = includeImages,
+                    maxImages = maxImages
+                )
+                val content = JSONArray().put(JSONObject().put("type", "text").put("text", meta.toString(2)))
+                if (includeImages) {
+                    files.forEach { f ->
+                        if (f.exists()) {
+                            val b64 = Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
+                            content.put(
+                                JSONObject()
+                                    .put("type", "image")
+                                    .put("data", b64)
+                                    .put("mimeType", "image/jpeg")
+                            )
+                        }
+                    }
+                }
+                JSONObject().put("content", content)
+            }
+            "end_guided_task" -> textResult(
+                bridge.endGuidedTask(
+                    taskId = args.optString("task_id", "").ifBlank { null },
+                    clearCaptures = args.optBoolean("clear_captures", false)
+                )
+            )
+            "start_watch_session" -> textResult(
+                bridge.startWatchSession(
+                    durationMinutes = args.optInt("duration_minutes", 30).coerceIn(1, 30),
+                    presetId = args.optString("preset_id", "").ifBlank { null },
+                    contextBrief = args.optString("context_brief", ""),
+                    intervalSec = args.optInt("danmaku_interval_sec", 12).coerceIn(5, 60)
+                )
+            )
+            "get_watch_status" -> textResult(bridge.getWatchStatus())
+            "stop_watch_session" -> textResult(bridge.stopWatchSession())
+            "get_watch_recap" -> {
+                val includeFrames = args.optBoolean("include_key_frames", false)
+                val (meta, files) = bridge.getWatchRecap(
+                    sessionId = args.optString("session_id", "").ifBlank { null },
+                    includeKeyFrames = includeFrames
+                )
+                val content = JSONArray().put(JSONObject().put("type", "text").put("text", meta.toString(2)))
+                if (includeFrames) {
+                    files.take(3).forEach { f ->
+                        if (f.exists()) {
+                            val b64 = Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
+                            content.put(
+                                JSONObject()
+                                    .put("type", "image")
+                                    .put("data", b64)
+                                    .put("mimeType", "image/jpeg")
+                            )
+                        }
+                    }
+                }
+                JSONObject().put("content", content)
+            }
+            else -> JSONObject()
+                .put("isError", true)
+                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "Unknown tool: $name")))
+        }
+    }
+
+    private fun toolSchemas(): JSONArray {
+        fun tool(name: String, desc: String, props: JSONObject = JSONObject(), required: List<String> = emptyList()): JSONObject {
+            val schema = JSONObject().put("type", "object").put("properties", props)
+            if (required.isNotEmpty()) schema.put("required", JSONArray(required))
+            return JSONObject().put("name", name).put("description", desc).put("inputSchema", schema)
+        }
+        fun prop(type: String, desc: String) = JSONObject().put("type", type).put("description", desc)
+
+        return JSONArray()
+            .put(tool("get_companion_status", "查看 ScreenMate 权限状态、当前人设槽位与双模式运行状态。"))
+            .put(tool("capture_now", "立即截取当前屏幕一帧并返回图片。", JSONObject().put("note", prop("string", "可选截图备注"))))
+            .put(
+                tool(
+                    "start_guided_task",
+                    "启动模式一：下发分步横幅通知，引导切屏操作并在途中截屏留存。",
+                    JSONObject()
+                        .put("title", prop("string", "任务标题"))
+                        .put("target_app", prop("string", "建议切换的目标应用"))
+                        .put(
+                            "steps",
+                            JSONObject()
+                                .put("type", "array")
+                                .put(
+                                    "items",
+                                    JSONObject()
+                                        .put("type", "object")
+                                        .put(
+                                            "properties",
+                                            JSONObject()
+                                                .put("instruction", prop("string", "步骤指引"))
+                                                .put("capture_on_done", prop("boolean", "完成该步时自动截屏"))
+                                                .put("button_label", prop("string", "按钮文案"))
+                                        )
+                                        .put("required", JSONArray(listOf("instruction")))
+                                )
+                        )
+                        .put("return_hint", prop("string", "完成后引导返回聊天框的提示")),
+                    listOf("title", "steps")
+                )
+            )
+            .put(
+                tool(
+                    "push_banner",
+                    "向模式一追加一条实时横幅通知，可带截屏与完成按钮。",
+                    JSONObject()
+                        .put("title", prop("string", "横幅标题"))
+                        .put("message", prop("string", "横幅内容"))
+                        .put("capture_action", prop("boolean", "显示截屏按钮"))
+                        .put("done_action", prop("boolean", "显示完成按钮")),
+                    listOf("message")
+                )
+            )
+            .put(
+                tool(
+                    "get_task_captures",
+                    "回到聊天框后提取模式一途中保存的截图与步骤记录。",
+                    JSONObject()
+                        .put("task_id", prop("string", "可选任务ID"))
+                        .put("include_images", prop("boolean", "是否附带图片块"))
+                        .put("max_images", prop("integer", "最多返回几张图(1-10)"))
+                )
+            )
+            .put(
+                tool(
+                    "end_guided_task",
+                    "结束模式一任务并收起横幅通知。",
+                    JSONObject()
+                        .put("task_id", prop("string", "可选任务ID"))
+                        .put("clear_captures", prop("boolean", "是否清空本次截图缓存"))
+                )
+            )
+            .put(
+                tool(
+                    "start_watch_session",
+                    "启动模式二：挂起上限30分钟的悬浮球看屏弹幕陪玩，可注入当前聊天前情。",
+                    JSONObject()
+                        .put("duration_minutes", prop("integer", "时长1-30分钟"))
+                        .put("preset_id", prop("string", "可选人设槽位ID"))
+                        .put("context_brief", prop("string", "本次聊天前情摘要"))
+                        .put("danmaku_interval_sec", prop("integer", "看屏间隔秒数(5-60)"))
+                )
+            )
+            .put(tool("get_watch_status", "查询模式二悬浮球看屏剩余时间与弹幕计数。"))
+            .put(tool("stop_watch_session", "结束当前模式二悬浮球看屏并结算记录。"))
+            .put(
+                tool(
+                    "get_watch_recap",
+                    "提取最近一场悬浮球看屏的弹幕与回复流水，衔接回主聊天。",
+                    JSONObject()
+                        .put("session_id", prop("string", "可选会话ID"))
+                        .put("include_key_frames", prop("boolean", "是否附带最多3张关键帧"))
+                )
+            )
+    }
+}

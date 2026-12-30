@@ -73,6 +73,7 @@ data class AppSettings(
     val mcpPort: Int = 28765,
     val mcpToken: String = "",
     val activePresetId: String = "default_companion",
+    val defaultContextBrief: String = "",
     val presets: List<PersonaPreset> = listOf(
         PersonaPreset(
             id = "default_companion",
@@ -138,6 +139,7 @@ object AppStore {
                 mcpPort = obj.optInt("mcpPort", 28765),
                 mcpToken = obj.optString("mcpToken", ""),
                 activePresetId = obj.optString("activePresetId", presets.first().id),
+                defaultContextBrief = obj.optString("defaultContextBrief", ""),
                 presets = presets,
                 apiConfig = ApiConfig(
                     baseUrl = apiObj.optString("baseUrl", "https://api.openai.com/v1"),
@@ -166,6 +168,7 @@ object AppStore {
             .put("mcpPort", updated.mcpPort)
             .put("mcpToken", updated.mcpToken)
             .put("activePresetId", updated.activePresetId)
+            .put("defaultContextBrief", updated.defaultContextBrief)
             .put("presets", presetsArr)
             .put(
                 "apiConfig",

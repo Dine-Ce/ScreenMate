@@ -356,13 +356,18 @@ class ScreenMateService : Service(), McpBridge {
         intervalSec: Int
     ): JSONObject {
         watchJob?.cancel()
+        val settings = AppStore.settings.value
         val preset = AppStore.getActivePreset(presetId)
+        val effectiveBrief = contextBrief.trim().ifBlank { settings.defaultContextBrief.trim() }
+        if (contextBrief.isNotBlank() && contextBrief.trim() != settings.defaultContextBrief.trim()) {
+            AppStore.saveSettings(this, settings.copy(defaultContextBrief = contextBrief.trim()))
+        }
         val clampedMinutes = durationMinutes.coerceIn(1, 30)
         val clampedInterval = intervalSec.coerceIn(5, 60)
         val now = System.currentTimeMillis() / 1000L
         val session = WatchSession(
             presetId = preset.id,
-            contextBrief = contextBrief,
+            contextBrief = effectiveBrief,
             intervalSec = clampedInterval,
             durationMinutes = clampedMinutes,
             startedAt = now,
@@ -430,14 +435,19 @@ class ScreenMateService : Service(), McpBridge {
             val jpeg = captureManager.captureJpeg()
             val settings = AppStore.settings.value
             val activePreset = AppStore.getActivePreset(session.presetId)
-            val reply = VisionClient.generateDanmaku(
+            val res = VisionClient.generateDanmakuDetailed(
                 api = settings.apiConfig,
                 preset = activePreset,
                 contextBrief = session.contextBrief,
                 recentTimeline = session.timeline,
                 imageJpeg = jpeg,
                 userReply = text
-            ) ?: "（未配置视觉 API，已记录你的回复）"
+            )
+            val reply = when {
+                !res.text.isNullOrBlank() -> res.text
+                res.error == "not_configured" -> "（未配置视觉 API，请先在设置里填写）"
+                else -> "（本次回复请求失败：${res.error ?: "网络波动"}）"
+            }
             session.timeline.add(DanmakuEntry(role = "danmaku", text = reply))
             overlayController.pushDanmaku(reply, isUser = false)
             AppStore.refreshSnapshots()
@@ -471,12 +481,17 @@ class ScreenMateService : Service(), McpBridge {
         return JSONObject().put("ok", true).put("session_id", s.sessionId).put("status", "finished")
     }
 
-    override fun getWatchRecap(sessionId: String?, includeKeyFrames: Boolean): Pair<JSONObject, List<File>> {
+    override fun getWatchRecap(
+        sessionId: String?,
+        includeKeyFrames: Boolean,
+        clearAfterRead: Boolean
+    ): Pair<JSONObject, List<File>> {
         val sid = sessionId ?: AppStore.activeWatchId
         val s = sid?.let { AppStore.watchSessions[it] }
             ?: return JSONObject().put("ok", false).put("error", "no_watch_found") to emptyList()
         val timelineArr = JSONArray()
         val frames = mutableListOf<File>()
+        val allFrameFiles = mutableListOf<File>()
         s.timeline.forEach { entry ->
             timelineArr.put(
                 JSONObject()
@@ -484,18 +499,95 @@ class ScreenMateService : Service(), McpBridge {
                     .put("text", entry.text)
                     .put("at", entry.at)
             )
-            if (includeKeyFrames && !entry.framePath.isNullOrBlank()) {
-                frames.add(File(entry.framePath))
+            if (!entry.framePath.isNullOrBlank()) {
+                val f = File(entry.framePath)
+                allFrameFiles.add(f)
+                if (includeKeyFrames) {
+                    frames.add(f)
+                }
             }
         }
+        val selectedFrames = frames.takeLast(3)
         val meta = JSONObject()
             .put("ok", true)
             .put("session_id", s.sessionId)
             .put("preset_id", s.presetId)
             .put("context_brief", s.contextBrief)
             .put("status", s.status)
+            .put("cleared", clearAfterRead)
             .put("timeline", timelineArr)
-        return meta to frames.takeLast(3)
+        if (clearAfterRead) {
+            val keepPaths = selectedFrames.map { it.absolutePath }.toSet()
+            allFrameFiles.forEach { f ->
+                if (f.absolutePath !in keepPaths) runCatching { f.delete() }
+            }
+            s.timeline.clear()
+            if (s.status == "finished") {
+                AppStore.watchSessions.remove(s.sessionId)
+                if (AppStore.activeWatchId == s.sessionId) {
+                    AppStore.activeWatchId = null
+                }
+            }
+            AppStore.refreshSnapshots()
+        }
+        return meta to selectedFrames
+    }
+
+    override fun upsertPersonaPreset(
+        presetId: String?,
+        name: String,
+        personaPrompt: String,
+        activate: Boolean
+    ): JSONObject {
+        val current = AppStore.settings.value
+        val targetId = presetId?.trim()?.ifBlank { null } ?: current.activePresetId
+        val existing = current.presets.firstOrNull { it.id == targetId }
+        val finalPreset = if (existing != null) {
+            existing.copy(
+                name = name.trim().ifBlank { existing.name },
+                personaPrompt = personaPrompt.trim()
+            )
+        } else {
+            com.screenmate.app.data.PersonaPreset(
+                id = targetId.ifBlank { "slot_${java.util.UUID.randomUUID().toString().take(6)}" },
+                name = name.trim().ifBlank { "AI 人设" },
+                personaPrompt = personaPrompt.trim()
+            )
+        }
+        val updatedList = if (existing != null) {
+            current.presets.map { if (it.id == existing.id) finalPreset else it }
+        } else {
+            current.presets + finalPreset
+        }
+        val updated = current.copy(
+            activePresetId = if (activate) finalPreset.id else current.activePresetId,
+            presets = updatedList
+        )
+        AppStore.saveSettings(this, updated)
+        AppStore.updateRuntime { it.copy(statusLog = "已更新人设槽位：${finalPreset.name}") }
+        return JSONObject()
+            .put("ok", true)
+            .put("preset_id", finalPreset.id)
+            .put("name", finalPreset.name)
+            .put("activated", updated.activePresetId == finalPreset.id)
+    }
+
+    override fun setContextBrief(contextBrief: String): JSONObject {
+        val clean = contextBrief.trim()
+        val current = AppStore.settings.value
+        AppStore.saveSettings(this, current.copy(defaultContextBrief = clean))
+        AppStore.activeWatchId?.let { sid ->
+            AppStore.watchSessions[sid]?.let { session ->
+                if (session.status == "running") {
+                    AppStore.watchSessions[sid] = session.copy(contextBrief = clean)
+                    AppStore.refreshSnapshots()
+                }
+            }
+        }
+        AppStore.updateRuntime { it.copy(statusLog = "已更新当前聊天前情摘要") }
+        return JSONObject()
+            .put("ok", true)
+            .put("context_brief", clean)
     }
 
     override fun promptStepAndWait(

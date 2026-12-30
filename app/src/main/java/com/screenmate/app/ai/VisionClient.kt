@@ -11,21 +11,59 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class DanmakuResult(
+    val text: String?,
+    val error: String? = null
+)
+
 object VisionClient {
 
-    suspend fun generateDanmaku(
+    suspend fun fetchModels(baseUrl: String, apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val cleanKey = apiKey.trim()
+        if (cleanBase.isBlank() || cleanKey.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("请先填写 Base URL 和 API Key"))
+        }
+        runCatching {
+            val endpoint = "$cleanBase/models"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12000
+                readTimeout = 20000
+                setRequestProperty("Authorization", "Bearer $cleanKey")
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            conn.disconnect()
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code: ${respText.take(120)}")
+            }
+            val json = JSONObject(respText)
+            val data = json.optJSONArray("data") ?: JSONArray()
+            val models = mutableListOf<String>()
+            for (i in 0 until data.length()) {
+                val id = data.optJSONObject(i)?.optString("id", "")?.trim().orEmpty()
+                if (id.isNotBlank()) models.add(id)
+            }
+            models.distinct().sorted()
+        }
+    }
+
+    suspend fun generateDanmakuDetailed(
         api: ApiConfig,
         preset: PersonaPreset,
         contextBrief: String,
         recentTimeline: List<DanmakuEntry>,
         imageJpeg: ByteArray?,
         userReply: String? = null
-    ): String? = withContext(Dispatchers.IO) {
+    ): DanmakuResult = withContext(Dispatchers.IO) {
         if (api.apiKey.isBlank() || api.baseUrl.isBlank() || api.model.isBlank()) {
-            return@withContext null
+            return@withContext DanmakuResult(null, "not_configured")
         }
-        runCatching {
-            val endpoint = api.baseUrl.trimEnd('/') + "/chat/completions"
+        try {
+            val endpoint = api.baseUrl.trim().trimEnd('/') + "/chat/completions"
             val systemText = buildString {
                 append(preset.personaPrompt.trim())
                 append("\n\n【输出要求】")
@@ -78,14 +116,14 @@ object VisionClient {
             val payload = JSONObject()
                 .put("model", api.model.trim())
                 .put("messages", messages)
-                .put("max_tokens", 90)
+                .put("max_tokens", 120)
                 .put("temperature", 0.85)
                 .toString()
 
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 12000
-                readTimeout = 20000
+                connectTimeout = 15000
+                readTimeout = 35000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Authorization", "Bearer ${api.apiKey.trim()}")
@@ -95,15 +133,53 @@ object VisionClient {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val respText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             conn.disconnect()
-            if (code !in 200..299) return@runCatching null
+            if (code !in 200..299) {
+                return@withContext DanmakuResult(null, "HTTP $code")
+            }
 
             val json = JSONObject(respText)
-            val text = json.optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?.optString("content", "")
-                ?.trim()
-            if (text.isNullOrBlank()) null else text.replace("\n", " ").take(60)
-        }.getOrNull()
+            val choice = json.optJSONArray("choices")?.optJSONObject(0)
+            val msgObj = choice?.optJSONObject("message")
+            val contentVal = msgObj?.opt("content")
+            val rawText = when (contentVal) {
+                is String -> contentVal
+                is JSONArray -> {
+                    val sb = StringBuilder()
+                    for (i in 0 until contentVal.length()) {
+                        val part = contentVal.optJSONObject(i)
+                        if (part != null) {
+                            sb.append(part.optString("text", ""))
+                        }
+                    }
+                    sb.toString()
+                }
+                else -> ""
+            }.trim()
+            if (rawText.isBlank()) {
+                DanmakuResult(null, "模型返回为空")
+            } else {
+                DanmakuResult(rawText.replace("\n", " ").take(60), null)
+            }
+        } catch (e: Exception) {
+            DanmakuResult(null, e.message ?: "请求超时或网络异常")
+        }
+    }
+
+    suspend fun generateDanmaku(
+        api: ApiConfig,
+        preset: PersonaPreset,
+        contextBrief: String,
+        recentTimeline: List<DanmakuEntry>,
+        imageJpeg: ByteArray?,
+        userReply: String? = null
+    ): String? {
+        return generateDanmakuDetailed(
+            api = api,
+            preset = preset,
+            contextBrief = contextBrief,
+            recentTimeline = recentTimeline,
+            imageJpeg = imageJpeg,
+            userReply = userReply
+        ).text
     }
 }

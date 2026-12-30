@@ -135,7 +135,6 @@ class MainActivity : ComponentActivity() {
                     AppStore.saveSettings(this, updated)
                     Toast.makeText(this, "已恢复默认水波花瓣图标", Toast.LENGTH_SHORT).show()
                 },
-                onPinCustomShortcut = { pinCustomDesktopShortcut() },
                 onSaveSettings = { updated ->
                     AppStore.saveSettings(this, updated)
                 }
@@ -146,32 +145,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissionStates()
-    }
-
-    private fun pinCustomDesktopShortcut() {
-        if (!ShortcutManagerCompat.isRequestPinShortcutSupported(this)) {
-            Toast.makeText(this, "当前桌面不支持添加自定义快捷图标", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val bmp = TaskNotificationHelper.loadDisplayIconBitmap(this, 256)
-        if (bmp == null) {
-            Toast.makeText(this, "图标加载失败", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            action = Intent.ACTION_MAIN
-        }
-        val shortcut = ShortcutInfoCompat.Builder(this, "screenmate_custom_${System.currentTimeMillis()}")
-            .setShortLabel("ScreenMate")
-            .setIcon(IconCompat.createWithAdaptiveBitmap(bmp))
-            .setIntent(launchIntent)
-            .build()
-        val ok = ShortcutManagerCompat.requestPinShortcut(this, shortcut, null)
-        if (ok) {
-            Toast.makeText(this, "已请求添加自定义桌面图标，请在系统弹窗确认", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(this, "系统拒绝了桌面快捷方式请求，请在应用权限中开启「创建桌面快捷方式」", Toast.LENGTH_LONG).show()
-        }
     }
 
     private fun refreshPermissionStates() {

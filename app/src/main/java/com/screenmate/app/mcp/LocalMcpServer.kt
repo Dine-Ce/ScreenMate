@@ -24,8 +24,10 @@ interface McpBridge {
     fun startWatchSession(durationMinutes: Int, presetId: String?, contextBrief: String, intervalSec: Int): JSONObject
     fun getWatchStatus(): JSONObject
     fun stopWatchSession(): JSONObject
-    fun getWatchRecap(sessionId: String?, includeKeyFrames: Boolean): Pair<JSONObject, List<File>>
+    fun getWatchRecap(sessionId: String?, includeKeyFrames: Boolean, clearAfterRead: Boolean): Pair<JSONObject, List<File>>
     fun promptStepAndWait(title: String, message: String, buttonLabel: String, timeoutSec: Int, captureOnConfirm: Boolean): Pair<JSONObject, ByteArray?>
+    fun upsertPersonaPreset(presetId: String?, name: String, personaPrompt: String, activate: Boolean): JSONObject
+    fun setContextBrief(contextBrief: String): JSONObject
 }
 
 class LocalMcpServer(private val bridge: McpBridge) {
@@ -321,9 +323,11 @@ class LocalMcpServer(private val bridge: McpBridge) {
             }
             "get_watch_recap" -> {
                 val includeFrames = args.optBoolean("include_key_frames", false)
+                val clearAfterRead = args.optBoolean("clear_after_read", true)
                 val (meta, files) = bridge.getWatchRecap(
                     sessionId = args.optString("session_id", "").ifBlank { null },
-                    includeKeyFrames = includeFrames
+                    includeKeyFrames = includeFrames,
+                    clearAfterRead = clearAfterRead
                 )
                 val content = JSONArray().put(JSONObject().put("type", "text").put("text", meta.toString(2)))
                 if (includeFrames) {
@@ -339,8 +343,24 @@ class LocalMcpServer(private val bridge: McpBridge) {
                         }
                     }
                 }
+                if (clearAfterRead) {
+                    files.forEach { f -> runCatching { f.delete() } }
+                }
                 JSONObject().put("content", content)
             }
+            "upsert_persona_preset" -> textResult(
+                bridge.upsertPersonaPreset(
+                    presetId = args.optString("preset_id", "").ifBlank { null },
+                    name = args.optString("name", ""),
+                    personaPrompt = args.optString("persona_prompt", ""),
+                    activate = args.optBoolean("activate", true)
+                )
+            )
+            "set_context_brief" -> textResult(
+                bridge.setContextBrief(
+                    contextBrief = args.optString("context_brief", "")
+                )
+            )
             else -> JSONObject()
                 .put("isError", true)
                 .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "Unknown tool: $name")))
@@ -447,10 +467,32 @@ class LocalMcpServer(private val bridge: McpBridge) {
             .put(
                 tool(
                     "get_watch_recap",
-                    "提取最近一场悬浮球看屏的弹幕与回复流水，衔接回主聊天。",
+                    "提取最近一场悬浮球看屏的弹幕与回复流水，衔接回主聊天；默认拉取后自动清空该场记录。",
                     JSONObject()
                         .put("session_id", prop("string", "可选会话ID"))
                         .put("include_key_frames", prop("boolean", "是否附带最多3张关键帧"))
+                        .put("clear_after_read", prop("boolean", "拉回后是否自动清空记录，默认true"))
+                )
+            )
+            .put(
+                tool(
+                    "upsert_persona_preset",
+                    "由AI自动写入或更新一个固定人设槽位，并可设为当前激活人设。",
+                    JSONObject()
+                        .put("preset_id", prop("string", "可选槽位ID；留空则更新当前激活槽位或新建"))
+                        .put("name", prop("string", "人设名称"))
+                        .put("persona_prompt", prop("string", "人设提示词与说话风格"))
+                        .put("activate", prop("boolean", "是否设为当前激活槽位，默认true")),
+                    listOf("persona_prompt")
+                )
+            )
+            .put(
+                tool(
+                    "set_context_brief",
+                    "由AI自动写入或更新「刚才聊了什么」的前情摘要，供悬浮球陪看直接衔接。",
+                    JSONObject()
+                        .put("context_brief", prop("string", "当前聊天前情摘要内容")),
+                    listOf("context_brief")
                 )
             )
     }

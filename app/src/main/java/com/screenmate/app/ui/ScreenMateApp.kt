@@ -57,7 +57,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.screenmate.app.ai.VisionClient
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,7 +102,6 @@ fun ScreenMateApp(
     onResetWallpaper: () -> Unit,
     onPickCustomIcon: () -> Unit,
     onResetCustomIcon: () -> Unit,
-    onPinCustomShortcut: () -> Unit,
     onSaveSettings: (AppSettings) -> Unit
 ) {
     val settings by AppStore.settings.collectAsState()
@@ -156,8 +158,7 @@ fun ScreenMateApp(
                                     onPickWallpaper = onPickWallpaper,
                                     onResetWallpaper = onResetWallpaper,
                                     onPickCustomIcon = onPickCustomIcon,
-                                    onResetCustomIcon = onResetCustomIcon,
-                                    onPinCustomShortcut = onPinCustomShortcut
+                                    onResetCustomIcon = onResetCustomIcon
                                 )
                             }
                         }
@@ -511,9 +512,9 @@ private fun CompanionTab(
     val context = LocalContext.current
     val activePreset = AppStore.getActivePreset()
     var durationSlider by remember { mutableFloatStateOf(30f) }
-    var contextBrief by remember { mutableStateOf("") }
-    var editName by remember(activePreset.id) { mutableStateOf(activePreset.name) }
-    var editPrompt by remember(activePreset.id) { mutableStateOf(activePreset.personaPrompt) }
+    var contextBrief by remember(settings.defaultContextBrief) { mutableStateOf(settings.defaultContextBrief) }
+    var editName by remember(activePreset.id, activePreset.name) { mutableStateOf(activePreset.name) }
+    var editPrompt by remember(activePreset.id, activePreset.personaPrompt) { mutableStateOf(activePreset.personaPrompt) }
     val watchRunning = runtime.activeWatch?.status == "running"
 
     LazyColumn(
@@ -562,9 +563,30 @@ private fun CompanionTab(
                     GlassTextField(
                         value = contextBrief,
                         onValueChange = { contextBrief = it },
-                        placeholder = "可选：补充当前聊天前情或梗（通过 MCP 启动时会自动注入）",
+                        placeholder = "可选：补充刚才聊了什么或前情梗（支持 AI 通过 MCP 自动填写）",
                         minLines = 2
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassPillButton(
+                            label = "保存前情",
+                            active = false,
+                            onClick = {
+                                onSaveSettings(settings.copy(defaultContextBrief = contextBrief.trim()))
+                                Toast.makeText(context, "前情摘要已保存", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        if (contextBrief.isNotBlank()) {
+                            GlassPillButton(
+                                label = "清空",
+                                active = false,
+                                onClick = {
+                                    contextBrief = ""
+                                    onSaveSettings(settings.copy(defaultContextBrief = ""))
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -696,14 +718,17 @@ private fun SettingsTab(
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
     onPickCustomIcon: () -> Unit,
-    onResetCustomIcon: () -> Unit,
-    onPinCustomShortcut: () -> Unit
+    onResetCustomIcon: () -> Unit
 ) {
     val p = LocalGlassPalette.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var baseUrl by remember(settings.apiConfig.baseUrl) { mutableStateOf(settings.apiConfig.baseUrl) }
     var apiKey by remember(settings.apiConfig.apiKey) { mutableStateOf(settings.apiConfig.apiKey) }
     var model by remember(settings.apiConfig.model) { mutableStateOf(settings.apiConfig.model) }
+    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var fetchingModels by remember { mutableStateOf(false) }
+    var fetchStatus by remember { mutableStateOf<String?>(null) }
     var mcpPort by remember(settings.mcpPort) { mutableStateOf(settings.mcpPort.toString()) }
     var mcpToken by remember(settings.mcpToken) { mutableStateOf(settings.mcpToken) }
     val iconPreview = remember(settings.customIconPath) {
@@ -785,10 +810,10 @@ private fun SettingsTab(
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = "自定义通知与桌面图标", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(text = "自定义横幅头像", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = "上传图片后，横幅通知将立即显示该头像；点击下方按钮可在桌面生成同款快捷图标。",
+                                text = "上传图片后，将直接显示在悬浮横幅的左侧头像位置。",
                                 color = p.textMuted,
                                 fontSize = 12.sp
                             )
@@ -801,28 +826,6 @@ private fun SettingsTab(
                             icon = Icons.Outlined.Image,
                             active = true,
                             onClick = onPickCustomIcon
-                        )
-                        GlassPillButton(
-                            label = "发送到桌面",
-                            active = false,
-                            onClick = onPinCustomShortcut
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassPillButton(
-                            label = "测试横幅效果",
-                            icon = Icons.Outlined.NotificationsNone,
-                            active = false,
-                            onClick = {
-                                TaskNotificationHelper.showCustomBanner(
-                                    context = context,
-                                    title = "ScreenMate 横幅预览",
-                                    message = "这是一条带自定义头像的陪玩通知预览，支持一键截屏。",
-                                    captureAction = true,
-                                    doneAction = true
-                                )
-                            }
                         )
                         GlassPillButton(
                             label = "恢复默认",
@@ -840,13 +843,64 @@ private fun SettingsTab(
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(text = "模式二视觉模型 API（仅存本机）", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(text = "兼容 OpenAI Chat Completions 接口，用于悬浮球后台看屏生成弹幕。", color = p.textMuted, fontSize = 12.sp)
+                    Text(text = "填入支持看图的多模态模型（OpenAI 兼容接口），用于悬浮球后台看屏生成弹幕。", color = p.textMuted, fontSize = 12.sp)
                     Spacer(modifier = Modifier.height(12.dp))
                     GlassTextField(value = baseUrl, onValueChange = { baseUrl = it }, placeholder = "Base URL (如 https://api.openai.com/v1)")
                     Spacer(modifier = Modifier.height(8.dp))
-                    GlassTextField(value = model, onValueChange = { model = it }, placeholder = "支持视觉的模型名 (如 gpt-4o-mini / gemini-2.5-flash)")
-                    Spacer(modifier = Modifier.height(8.dp))
                     GlassTextField(value = apiKey, onValueChange = { apiKey = it }, placeholder = "API Key", isSecret = true)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    GlassTextField(value = model, onValueChange = { model = it }, placeholder = "支持视觉的模型名 (如 gpt-4o-mini / gemini-2.5-flash)")
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GlassPillButton(
+                            label = if (fetchingModels) "获取中..." else "获取模型列表",
+                            icon = Icons.Outlined.Refresh,
+                            active = false,
+                            onClick = {
+                                if (fetchingModels) return@GlassPillButton
+                                fetchingModels = true
+                                fetchStatus = null
+                                scope.launch {
+                                    val res = VisionClient.fetchModels(baseUrl, apiKey)
+                                    fetchingModels = false
+                                    res.onSuccess { list ->
+                                        fetchedModels = list
+                                        fetchStatus = if (list.isEmpty()) "接口未返回模型列表" else "已获取 ${list.size} 个模型，点击下方标签选用"
+                                    }.onFailure { err ->
+                                        fetchStatus = "获取失败：${err.message ?: "请检查地址和密钥"}"
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    if (!fetchStatus.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(text = fetchStatus!!, color = p.textMuted, fontSize = 11.sp)
+                    }
+                    if (fetchedModels.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(fetchedModels, key = { it }) { m ->
+                                val selected = m == model.trim()
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (selected) p.pillActiveFill else p.pillFill)
+                                        .border(1.dp, p.cardBorder, RoundedCornerShape(16.dp))
+                                        .clickable { model = m }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = m,
+                                        color = if (selected) p.pillActiveText else p.textPrimary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

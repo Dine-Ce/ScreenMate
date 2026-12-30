@@ -69,6 +69,7 @@ data class WatchSession(
 data class AppSettings(
     val darkTheme: Boolean = false,
     val customWallpaperPath: String? = null,
+    val customIconPath: String? = null,
     val mcpPort: Int = 28765,
     val mcpToken: String = "",
     val activePresetId: String = "default_companion",
@@ -133,6 +134,7 @@ object AppStore {
             _settings.value = AppSettings(
                 darkTheme = obj.optBoolean("darkTheme", false),
                 customWallpaperPath = obj.optString("customWallpaperPath", "").ifBlank { null },
+                customIconPath = obj.optString("customIconPath", "").ifBlank { null },
                 mcpPort = obj.optInt("mcpPort", 28765),
                 mcpToken = obj.optString("mcpToken", ""),
                 activePresetId = obj.optString("activePresetId", presets.first().id),
@@ -160,6 +162,7 @@ object AppStore {
         val obj = JSONObject()
             .put("darkTheme", updated.darkTheme)
             .put("customWallpaperPath", updated.customWallpaperPath ?: "")
+            .put("customIconPath", updated.customIconPath ?: "")
             .put("mcpPort", updated.mcpPort)
             .put("mcpToken", updated.mcpToken)
             .put("activePresetId", updated.activePresetId)

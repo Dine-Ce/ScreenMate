@@ -76,7 +76,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.screenmate.app.BuildConfig
 import com.screenmate.app.R
+import com.screenmate.app.capture.TaskNotificationHelper
 import com.screenmate.app.data.AppSettings
 import com.screenmate.app.data.AppStore
 import com.screenmate.app.data.PersonaPreset
@@ -95,6 +97,9 @@ fun ScreenMateApp(
     onStopLocalWatch: () -> Unit,
     onPickWallpaper: () -> Unit,
     onResetWallpaper: () -> Unit,
+    onPickCustomIcon: () -> Unit,
+    onResetCustomIcon: () -> Unit,
+    onPinCustomShortcut: () -> Unit,
     onSaveSettings: (AppSettings) -> Unit
 ) {
     val settings by AppStore.settings.collectAsState()
@@ -149,7 +154,10 @@ fun ScreenMateApp(
                                     settings = settings,
                                     onSaveSettings = onSaveSettings,
                                     onPickWallpaper = onPickWallpaper,
-                                    onResetWallpaper = onResetWallpaper
+                                    onResetWallpaper = onResetWallpaper,
+                                    onPickCustomIcon = onPickCustomIcon,
+                                    onResetCustomIcon = onResetCustomIcon,
+                                    onPinCustomShortcut = onPinCustomShortcut
                                 )
                             }
                         }
@@ -231,7 +239,7 @@ private fun TopGlassBar(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "ScreenMate",
+                    text = "ScreenMate v${BuildConfig.VERSION_NAME}",
                     color = p.textPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
@@ -686,7 +694,10 @@ private fun SettingsTab(
     settings: AppSettings,
     onSaveSettings: (AppSettings) -> Unit,
     onPickWallpaper: () -> Unit,
-    onResetWallpaper: () -> Unit
+    onResetWallpaper: () -> Unit,
+    onPickCustomIcon: () -> Unit,
+    onResetCustomIcon: () -> Unit,
+    onPinCustomShortcut: () -> Unit
 ) {
     val p = LocalGlassPalette.current
     val context = LocalContext.current
@@ -695,6 +706,12 @@ private fun SettingsTab(
     var model by remember(settings.apiConfig.model) { mutableStateOf(settings.apiConfig.model) }
     var mcpPort by remember(settings.mcpPort) { mutableStateOf(settings.mcpPort.toString()) }
     var mcpToken by remember(settings.mcpToken) { mutableStateOf(settings.mcpToken) }
+    val iconPreview = remember(settings.customIconPath) {
+        settings.customIconPath?.let { path ->
+            val f = File(path)
+            if (f.exists()) runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() else null
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -731,6 +748,87 @@ private fun SettingsTab(
                             icon = Icons.Outlined.Refresh,
                             active = false,
                             onClick = onResetWallpaper
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(1.dp, p.cardBorder, RoundedCornerShape(16.dp))
+                        ) {
+                            if (iconPreview != null) {
+                                Image(
+                                    bitmap = iconPreview,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_petal_default),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = "自定义通知与桌面图标", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "上传图片后，横幅通知将立即显示该头像；点击下方按钮可在桌面生成同款快捷图标。",
+                                color = p.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassPillButton(
+                            label = "上传图标",
+                            icon = Icons.Outlined.Image,
+                            active = true,
+                            onClick = onPickCustomIcon
+                        )
+                        GlassPillButton(
+                            label = "发送到桌面",
+                            active = false,
+                            onClick = onPinCustomShortcut
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassPillButton(
+                            label = "测试横幅效果",
+                            icon = Icons.Outlined.NotificationsNone,
+                            active = false,
+                            onClick = {
+                                TaskNotificationHelper.showCustomBanner(
+                                    context = context,
+                                    title = "ScreenMate 横幅预览",
+                                    message = "这是一条带自定义头像的陪玩通知预览，支持一键截屏。",
+                                    captureAction = true,
+                                    doneAction = true
+                                )
+                            }
+                        )
+                        GlassPillButton(
+                            label = "恢复默认",
+                            icon = Icons.Outlined.Refresh,
+                            active = false,
+                            onClick = onResetCustomIcon
                         )
                     }
                 }
@@ -792,6 +890,31 @@ private fun SettingsTab(
                             }
                         )
                     }
+                }
+            }
+        }
+
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(text = "使用说明", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "1. 在「状态」页依次开启录屏通道、悬浮弹幕与横幅通知权限，再点「启动」运行本地 MCP 服务。\n" +
+                            "2. 复制本地地址（默认 http://127.0.0.1:28765/mcp），在 Kelivo 等客户端的 MCP 设置中新增 HTTP 服务即可直连。\n" +
+                            "3. 模式一（横幅引导）：在聊天框让助手下发步骤横幅，切到别的 App 按步骤操作并点横幅里的「截屏」，回聊天框后让助手拉取截图复盘。\n" +
+                            "4. 模式二（30分钟悬浮弹幕）：在「设置」页填好视觉模型 API、在「陪玩」页保存固定人设槽位；启动后飘出弹幕，点悬浮球可随时回复弹幕，结束后回主聊天拉取本场流水。\n" +
+                            "5. 后续新版本均使用同一固定签名，下载新版 APK 直接覆盖安装即可，无需卸载，人设与配置全部保留。",
+                        color = p.textSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 19.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "当前版本：v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) · 支持覆盖更新",
+                        color = p.textMuted,
+                        fontSize = 11.sp
+                    )
                 }
             }
         }

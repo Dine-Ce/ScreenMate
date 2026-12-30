@@ -5,10 +5,15 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.screenmate.app.MainActivity
+import com.screenmate.app.R
+import com.screenmate.app.data.AppStore
 import com.screenmate.app.data.GuidedTask
+import java.io.File
 
 object TaskNotificationHelper {
     const val CHANNEL_SERVICE = "screenmate_service"
@@ -43,9 +48,35 @@ object TaskNotificationHelper {
         }
     }
 
+    fun loadDisplayIconBitmap(context: Context, maxPx: Int = 256): Bitmap? {
+        val customPath = AppStore.settings.value.customIconPath
+        val raw = if (!customPath.isNullOrBlank() && File(customPath).exists()) {
+            runCatching { BitmapFactory.decodeFile(customPath) }.getOrNull()
+        } else {
+            null
+        } ?: runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.ic_petal_default)
+        }.getOrNull() ?: return null
+
+        val size = minOf(raw.width, raw.height)
+        val x = (raw.width - size) / 2
+        val y = (raw.height - size) / 2
+        val square = if (raw.width != raw.height) {
+            Bitmap.createBitmap(raw, x, y, size, size).also { raw.recycle() }
+        } else {
+            raw
+        }
+        return if (square.width > maxPx) {
+            Bitmap.createScaledBitmap(square, maxPx, maxPx, true).also { square.recycle() }
+        } else {
+            square
+        }
+    }
+
     fun buildServiceNotification(context: Context, port: Int, watchActive: Boolean) =
         NotificationCompat.Builder(context, CHANNEL_SERVICE)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setSmallIcon(R.drawable.ic_notif_petal)
+            .setLargeIcon(loadDisplayIconBitmap(context, 192))
             .setContentTitle("ScreenMate 本地 MCP 运行中")
             .setContentText(if (watchActive) "127.0.0.1:$port · 悬浮弹幕陪看中" else "127.0.0.1:$port · 等待连接")
             .setOngoing(true)
@@ -64,7 +95,8 @@ object TaskNotificationHelper {
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_BANNER)
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(R.drawable.ic_notif_petal)
+            .setLargeIcon(loadDisplayIconBitmap(context, 256))
             .setContentTitle(stepTitle)
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
@@ -92,7 +124,8 @@ object TaskNotificationHelper {
         ensureChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val builder = NotificationCompat.Builder(context, CHANNEL_BANNER)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notif_petal)
+            .setLargeIcon(loadDisplayIconBitmap(context, 256))
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))

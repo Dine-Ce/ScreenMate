@@ -41,6 +41,8 @@ interface McpBridge {
     fun xhsGetNote(noteIdOrUrl: String, xsecToken: String): JSONObject
     fun xhsInteract(noteIdOrUrl: String, xsecToken: String, like: Boolean, comment: String): JSONObject
     fun xhsPublishNote(title: String, content: String, tags: List<String>, imagePath: String): JSONObject
+    fun xhsGetMessages(contact: String, limit: Int): JSONObject
+    fun xhsSendMessage(contact: String, message: String): JSONObject
 }
 
 class LocalMcpServer(private val bridge: McpBridge) {
@@ -450,6 +452,18 @@ class LocalMcpServer(private val bridge: McpBridge) {
                     )
                 )
             }
+            "xhs_get_messages" -> textResult(
+                bridge.xhsGetMessages(
+                    contact = args.optString("contact", ""),
+                    limit = args.optInt("limit", 15).coerceIn(1, 30)
+                )
+            )
+            "xhs_send_message" -> textResult(
+                bridge.xhsSendMessage(
+                    contact = args.optString("contact", ""),
+                    message = args.optString("message", "")
+                )
+            )
             else -> JSONObject()
                 .put("isError", true)
                 .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "Unknown tool: $name")))
@@ -706,6 +720,25 @@ class LocalMcpServer(private val bridge: McpBridge) {
                         )
                         .put("image_path", prop("string", "可选：本机图片绝对路径；留空则自动生成文字卡片图")),
                     listOf("title", "content")
+                )
+            )
+            .put(
+                tool(
+                    "xhs_get_messages",
+                    "读取小红书私信会话列表、指定联系人的聊天内容，并自动提取私信里分享的笔记 ID 与链接（可接着调 xhs_get_note 查看全文）。",
+                    JSONObject()
+                        .put("contact", prop("string", "可选：联系人昵称关键词，传入则打开对应对话读取消息与分享笔记"))
+                        .put("limit", prop("integer", "返回条目数量(1-30)，默认 15"))
+                )
+            )
+            .put(
+                tool(
+                    "xhs_send_message",
+                    "在小红书后台私信中向指定联系人回复一条文本消息。",
+                    JSONObject()
+                        .put("contact", prop("string", "联系人昵称关键词"))
+                        .put("message", prop("string", "要发送的私信内容")),
+                    listOf("contact", "message")
                 )
             )
     }

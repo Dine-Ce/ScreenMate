@@ -676,6 +676,208 @@ class XhsWebAgent(private val context: Context) {
         return file
     }
 
+    fun getMessages(contact: String = "", limit: Int = 15): JSONObject = synchronized(lock) {
+        val safeLimit = limit.coerceIn(1, 30)
+        val targetContact = contact.trim()
+        val msgUrls = listOf(
+            "https://creator.xiaohongshu.com/creator/im",
+            "https://www.xiaohongshu.com/notification"
+        )
+        var loadedUrl = ""
+        var pageOk = false
+        for (u in msgUrls) {
+            loadUrlAndWait(u, waitAfterFinishMs = 2600L)
+            loadedUrl = evalJs("location.href")
+            if (!loadedUrl.contains("/login") && loadedUrl.isNotBlank()) {
+                pageOk = true
+                break
+            }
+        }
+        if (!pageOk) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "message_login_required")
+                .put("hint", "小红书私信页需要同步登录态，请在设置页打开小红书内置登录并点「创作页」确认一次")
+        }
+
+        val qContact = JSONObject.quote(targetContact)
+        val raw = evalJs(
+            """
+            (function() {
+              var target = $qContact;
+              var convs = [];
+              var convEls = Array.from(document.querySelectorAll('[class*="chat-item"], [class*="session-item"], [class*="conversation"], [class*="contact-item"], .message-item, .tabs-content-container .container'));
+              var matchedEl = null;
+              for (var i = 0; i < convEls.length && convs.length < $safeLimit; i++) {
+                var el = convEls[i];
+                var txt = (el.innerText || '').trim().replace(/\s+/g, ' ');
+                if (!txt) continue;
+                var nameEl = el.querySelector('[class*="name"], [class*="nickname"], [class*="title"], .user-info a');
+                var name = nameEl ? (nameEl.innerText || '').trim() : txt.slice(0, 24);
+                var previewEl = el.querySelector('[class*="content"], [class*="last"], [class*="desc"], [class*="preview"]');
+                var preview = previewEl ? (previewEl.innerText || '').trim() : txt.slice(0, 80);
+                convs.push({name: name, preview: preview});
+                if (target && !matchedEl && (name.indexOf(target) >= 0 || txt.indexOf(target) >= 0)) {
+                  matchedEl = el;
+                }
+              }
+              if (matchedEl) {
+                matchedEl.click();
+              }
+              return JSON.stringify({
+                url: location.href,
+                clicked: !!matchedEl,
+                conversations: convs
+              });
+            })()
+            """.trimIndent()
+        )
+        val firstObj = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+        val clicked = firstObj.optBoolean("clicked", false)
+        if (targetContact.isNotEmpty() && clicked) {
+            runCatching { Thread.sleep(1600L) }
+        }
+
+        val detailRaw = evalJs(
+            """
+            (function() {
+              var msgs = [];
+              var sharedNotes = [];
+              var seenNotes = {};
+              var msgEls = Array.from(document.querySelectorAll('[class*="msg-item"], [class*="message-bubble"], [class*="chat-message"], [class*="im-msg"], [class*="bubble"]'));
+              var slice = msgEls.slice(-$safeLimit);
+              for (var i = 0; i < slice.length; i++) {
+                var el = slice[i];
+                var text = (el.innerText || '').trim();
+                var link = el.querySelector('a[href*="/explore/"], a[href*="/discovery/item/"], a[href*="xhslink.com"]');
+                var href = link ? link.href : '';
+                var noteMatch = (href || text).match(/(?:explore|discovery\/item)\/([a-zA-Z0-9]{16,32})/);
+                var noteId = noteMatch ? noteMatch[1] : '';
+                var xsecMatch = href.match(/xsec_token=([^&]+)/);
+                var xsec = xsecMatch ? decodeURIComponent(xsecMatch[1]) : '';
+                var isNoteCard = !!noteId || /笔记|小红书|note-card|share-card/i.test((el.className || '') + ' ' + text);
+                if (text || href) {
+                  msgs.push({
+                    text: text.slice(0, 300),
+                    note_id: noteId,
+                    xsec_token: xsec,
+                    url: href,
+                    is_note_card: isNoteCard
+                  });
+                }
+                if (noteId && !seenNotes[noteId]) {
+                  seenNotes[noteId] = true;
+                  sharedNotes.push({note_id: noteId, xsec_token: xsec, url: href, summary: text.slice(0, 120)});
+                }
+              }
+              var allLinks = Array.from(document.querySelectorAll('a[href*="/explore/"], a[href*="/discovery/item/"]'));
+              for (var j = 0; j < allLinks.length; j++) {
+                var h = allLinks[j].href || '';
+                var m = h.match(/(?:explore|discovery\/item)\/([a-zA-Z0-9]{16,32})/);
+                if (m && !seenNotes[m[1]]) {
+                  seenNotes[m[1]] = true;
+                  var xm = h.match(/xsec_token=([^&]+)/);
+                  sharedNotes.push({
+                    note_id: m[1],
+                    xsec_token: xm ? decodeURIComponent(xm[1]) : '',
+                    url: h,
+                    summary: (allLinks[j].innerText || '').trim().slice(0, 120)
+                  });
+                }
+              }
+              return JSON.stringify({messages: msgs, shared_notes: sharedNotes});
+            })()
+            """.trimIndent()
+        )
+        val detailObj = runCatching { JSONObject(detailRaw) }.getOrElse { JSONObject() }
+        JSONObject()
+            .put("ok", true)
+            .put("url", firstObj.optString("url", loadedUrl))
+            .put("contact", targetContact)
+            .put("contact_opened", clicked)
+            .put("conversations", firstObj.optJSONArray("conversations") ?: JSONArray())
+            .put("messages", detailObj.optJSONArray("messages") ?: JSONArray())
+            .put("shared_notes", detailObj.optJSONArray("shared_notes") ?: JSONArray())
+    }
+
+    fun sendMessage(contact: String, message: String): JSONObject = synchronized(lock) {
+        val targetContact = contact.trim()
+        val cleanMsg = message.trim()
+        if (cleanMsg.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "empty_message")
+        }
+        loadUrlAndWait("https://creator.xiaohongshu.com/creator/im", waitAfterFinishMs = 2600L)
+        val currentUrl = evalJs("location.href")
+        if (currentUrl.contains("/login")) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "message_login_required")
+                .put("hint", "小红书私信页未同步登录态，请在设置页打开小红书内置登录并点「创作页」确认一次")
+        }
+
+        if (targetContact.isNotEmpty()) {
+            val qContact = JSONObject.quote(targetContact)
+            val openRes = evalJs(
+                """
+                (function() {
+                  var target = $qContact;
+                  var els = Array.from(document.querySelectorAll('[class*="chat-item"], [class*="session-item"], [class*="conversation"], [class*="contact-item"]'));
+                  var match = els.find(function(el) { return (el.innerText || '').indexOf(target) >= 0; });
+                  if (!match) return 'contact_not_found';
+                  match.click();
+                  return 'opened';
+                })()
+                """.trimIndent()
+            )
+            if (openRes != "opened") {
+                return JSONObject()
+                    .put("ok", false)
+                    .put("error", openRes)
+                    .put("contact", targetContact)
+                    .put("url", currentUrl)
+            }
+            runCatching { Thread.sleep(1400L) }
+        }
+
+        val qMsg = JSONObject.quote(cleanMsg)
+        val sendRes = evalJs(
+            """
+            (function() {
+              var text = $qMsg;
+              var input = document.querySelector('textarea, [contenteditable="true"], input[placeholder*="发消息"], input[placeholder*="输入"]');
+              if (!input) return 'no_input';
+              input.focus();
+              if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
+                var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set
+                  || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+                if (setter) setter.call(input, text); else input.value = text;
+              } else {
+                input.innerText = text;
+              }
+              input.dispatchEvent(new Event('input', {bubbles: true}));
+              input.dispatchEvent(new Event('change', {bubbles: true}));
+              var btns = Array.from(document.querySelectorAll('button, [class*="send"]'));
+              var sendBtn = btns.find(function(b) {
+                var t = (b.innerText || '').trim();
+                return t === '发送' || t === 'Send';
+              });
+              if (sendBtn) {
+                sendBtn.click();
+                return 'sent';
+              }
+              input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true}));
+              return 'enter_sent';
+            })()
+            """.trimIndent()
+        )
+        runCatching { Thread.sleep(900L) }
+        JSONObject()
+            .put("ok", sendRes == "sent" || sendRes == "enter_sent")
+            .put("contact", targetContact)
+            .put("status", sendRes)
+            .put("url", currentUrl)
+    }
+
     private fun buildNoteUrl(noteIdOrUrl: String, xsecToken: String): String {
         val raw = noteIdOrUrl.trim()
         if (raw.startsWith("http://") || raw.startsWith("https://")) return raw

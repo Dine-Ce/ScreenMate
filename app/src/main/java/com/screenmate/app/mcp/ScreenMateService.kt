@@ -730,6 +730,14 @@ class ScreenMateService : Service(), McpBridge {
         return xhsAgent.publishNote(title, content, tags, imagePath)
     }
 
+    override fun xhsGetMessages(contact: String, limit: Int): JSONObject {
+        return xhsAgent.getMessages(contact, limit)
+    }
+
+    override fun xhsSendMessage(contact: String, message: String): JSONObject {
+        return xhsAgent.sendMessage(contact, message)
+    }
+
     override fun onDestroy() {
         watchJob?.cancel()
         neteaseManager.stopHeartbeatLoop()

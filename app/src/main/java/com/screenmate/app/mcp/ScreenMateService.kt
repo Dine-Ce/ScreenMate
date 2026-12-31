@@ -16,6 +16,7 @@ import com.screenmate.app.data.DanmakuEntry
 import com.screenmate.app.data.GuidedStep
 import com.screenmate.app.data.GuidedTask
 import com.screenmate.app.data.WatchSession
+import com.screenmate.app.music.NeteaseListenManager
 import com.screenmate.app.overlay.OverlayDanmakuController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,7 @@ class ScreenMateService : Service(), McpBridge {
     private lateinit var captureManager: ScreenCaptureManager
     private lateinit var overlayController: OverlayDanmakuController
     private lateinit var mcpServer: LocalMcpServer
+    private lateinit var neteaseManager: NeteaseListenManager
     private var watchJob: Job? = null
 
     override fun onCreate() {
@@ -65,6 +67,11 @@ class ScreenMateService : Service(), McpBridge {
             onDoneTaskClick = { endGuidedTask(null, false) },
             onStopWatchClick = { stopWatchSession() }
         )
+        neteaseManager = NeteaseListenManager(this, scope)
+        neteaseManager.refreshRuntimeStatus()
+        if (AppStore.settings.value.neteaseCookie.isNotBlank()) {
+            neteaseManager.startHeartbeatLoop()
+        }
         mcpServer = LocalMcpServer(this)
     }
 
@@ -659,8 +666,37 @@ class ScreenMateService : Service(), McpBridge {
         return meta to jpeg
     }
 
+    override fun neteaseGetStatus(includeLyrics: Boolean): JSONObject {
+        return neteaseManager.getStatusJson(includeLyrics)
+    }
+
+    override fun neteaseCreateRoom(): JSONObject {
+        return neteaseManager.createRoom()
+    }
+
+    override fun neteaseJoinRoom(inviteOrRoomId: String, inviterId: String): JSONObject {
+        return neteaseManager.joinRoom(inviteOrRoomId, inviterId)
+    }
+
+    override fun neteasePlaySong(keyword: String, songId: Long, replaceQueue: Boolean): JSONObject {
+        return neteaseManager.searchAndPlay(keyword, songId, replaceQueue)
+    }
+
+    override fun neteaseControl(action: String, progressMs: Long): JSONObject {
+        return neteaseManager.controlPlayback(action, progressMs)
+    }
+
+    override fun neteaseSearchSongs(keyword: String, limit: Int): JSONObject {
+        return neteaseManager.searchSongs(keyword, limit)
+    }
+
+    override fun neteaseLeaveRoom(): JSONObject {
+        return neteaseManager.leaveRoom()
+    }
+
     override fun onDestroy() {
         watchJob?.cancel()
+        neteaseManager.stopHeartbeatLoop()
         overlayController.hideAll()
         captureManager.stop()
         mcpServer.stop()

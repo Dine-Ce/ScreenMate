@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val updated = AppStore.settings.value.copy(customIconPath = dest.absolutePath)
                 AppStore.saveSettings(this, updated)
-                Toast.makeText(this, "通知与快捷图标已更新", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "横幅头像已更新", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this, "读取图标失败", Toast.LENGTH_SHORT).show()
             }

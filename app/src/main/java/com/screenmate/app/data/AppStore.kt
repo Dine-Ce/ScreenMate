@@ -81,7 +81,10 @@ data class AppSettings(
             personaPrompt = "你是用户的屏幕陪玩搭子，语气自然轻松，擅长简短精准地吐槽屏幕上的内容，每次发言尽量不超过25个字。"
         )
     ),
-    val apiConfig: ApiConfig = ApiConfig()
+    val apiConfig: ApiConfig = ApiConfig(),
+    val neteaseCookie: String = "",
+    val neteaseUserId: Long = 0L,
+    val neteaseNickname: String = ""
 )
 
 data class RuntimeSnapshot(
@@ -92,6 +95,10 @@ data class RuntimeSnapshot(
     val activeTask: GuidedTask? = null,
     val activeWatch: WatchSession? = null,
     val latestDanmaku: List<DanmakuEntry> = emptyList(),
+    val neteaseLoggedIn: Boolean = false,
+    val neteaseNickname: String = "",
+    val neteaseRoomId: String = "",
+    val neteaseRoomStatus: String = "未登录",
     val statusLog: String = "就绪"
 )
 
@@ -145,7 +152,10 @@ object AppStore {
                     baseUrl = apiObj.optString("baseUrl", "https://api.openai.com/v1"),
                     apiKey = apiObj.optString("apiKey", ""),
                     model = apiObj.optString("model", "gpt-4o-mini")
-                )
+                ),
+                neteaseCookie = obj.optString("neteaseCookie", ""),
+                neteaseUserId = obj.optLong("neteaseUserId", 0L),
+                neteaseNickname = obj.optString("neteaseNickname", "")
             )
         }
     }
@@ -177,6 +187,9 @@ object AppStore {
                     .put("apiKey", updated.apiConfig.apiKey)
                     .put("model", updated.apiConfig.model)
             )
+            .put("neteaseCookie", updated.neteaseCookie)
+            .put("neteaseUserId", updated.neteaseUserId)
+            .put("neteaseNickname", updated.neteaseNickname)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SETTINGS, obj.toString())

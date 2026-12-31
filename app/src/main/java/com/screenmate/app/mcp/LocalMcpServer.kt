@@ -28,6 +28,13 @@ interface McpBridge {
     fun promptStepAndWait(title: String, message: String, buttonLabel: String, timeoutSec: Int, captureOnConfirm: Boolean): Pair<JSONObject, ByteArray?>
     fun upsertPersonaPreset(presetId: String?, name: String, personaPrompt: String, activate: Boolean): JSONObject
     fun setContextBrief(contextBrief: String): JSONObject
+    fun neteaseGetStatus(includeLyrics: Boolean): JSONObject
+    fun neteaseCreateRoom(): JSONObject
+    fun neteaseJoinRoom(inviteOrRoomId: String, inviterId: String): JSONObject
+    fun neteasePlaySong(keyword: String, songId: Long, replaceQueue: Boolean): JSONObject
+    fun neteaseControl(action: String, progressMs: Long): JSONObject
+    fun neteaseSearchSongs(keyword: String, limit: Int): JSONObject
+    fun neteaseLeaveRoom(): JSONObject
 }
 
 class LocalMcpServer(private val bridge: McpBridge) {
@@ -361,6 +368,38 @@ class LocalMcpServer(private val bridge: McpBridge) {
                     contextBrief = args.optString("context_brief", "")
                 )
             )
+            "netease_listen_status" -> textResult(
+                bridge.neteaseGetStatus(
+                    includeLyrics = args.optBoolean("include_lyrics", true)
+                )
+            )
+            "netease_create_room" -> textResult(bridge.neteaseCreateRoom())
+            "netease_join_room" -> textResult(
+                bridge.neteaseJoinRoom(
+                    inviteOrRoomId = args.optString("invite_link", args.optString("room_id", "")),
+                    inviterId = args.optString("inviter_id", "")
+                )
+            )
+            "netease_play_song" -> textResult(
+                bridge.neteasePlaySong(
+                    keyword = args.optString("keyword", ""),
+                    songId = args.optLong("song_id", 0L),
+                    replaceQueue = args.optBoolean("replace_queue", false)
+                )
+            )
+            "netease_control" -> textResult(
+                bridge.neteaseControl(
+                    action = args.optString("action", "play"),
+                    progressMs = args.optLong("progress_ms", 0L)
+                )
+            )
+            "netease_search_songs" -> textResult(
+                bridge.neteaseSearchSongs(
+                    keyword = args.optString("keyword", ""),
+                    limit = args.optInt("limit", 6).coerceIn(1, 20)
+                )
+            )
+            "netease_leave_room" -> textResult(bridge.neteaseLeaveRoom())
             else -> JSONObject()
                 .put("isError", true)
                 .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "Unknown tool: $name")))
@@ -493,6 +532,66 @@ class LocalMcpServer(private val bridge: McpBridge) {
                     JSONObject()
                         .put("context_brief", prop("string", "当前聊天前情摘要内容")),
                     listOf("context_brief")
+                )
+            )
+            .put(
+                tool(
+                    "netease_listen_status",
+                    "查询网易云「一起听」当前房间状态、正在播放的歌曲、播放进度、精确到秒的当前歌词上下文与房间播放队列。",
+                    JSONObject()
+                        .put("include_lyrics", prop("boolean", "是否附带当前进度前后的歌词切片，默认 true"))
+                )
+            )
+            .put(
+                tool(
+                    "netease_create_room",
+                    "使用已登录的网易云账号创建「一起听」房间，返回 room_id 与邀请链接，并自动开启后台心跳保活。"
+                )
+            )
+            .put(
+                tool(
+                    "netease_join_room",
+                    "接受邀请加入对方的网易云「一起听」房间，支持直接传邀请链接或 room_id + inviter_id，进房后自动保活心跳。",
+                    JSONObject()
+                        .put("invite_link", prop("string", "网易云一起听分享链接（或直接填 room_id）"))
+                        .put("room_id", prop("string", "可选：单独传房间ID"))
+                        .put("inviter_id", prop("string", "可选：邀请人网易云用户ID（当未从链接解析到时必填）"))
+                )
+            )
+            .put(
+                tool(
+                    "netease_play_song",
+                    "在当前网易云「一起听」房间里搜歌并插播/切歌（支持传歌名关键词或 song_id）。",
+                    JSONObject()
+                        .put("keyword", prop("string", "歌名或「歌名 歌手」"))
+                        .put("song_id", prop("integer", "可选：网易云歌曲ID，优先于 keyword"))
+                        .put("replace_queue", prop("boolean", "是否清空旧队列只放这首，默认 false（插播到队首）"))
+                )
+            )
+            .put(
+                tool(
+                    "netease_control",
+                    "控制当前网易云「一起听」房间的播放状态：play / pause / next / prev / seek。",
+                    JSONObject()
+                        .put("action", prop("string", "操作类型：play / pause / next / prev / seek"))
+                        .put("progress_ms", prop("integer", "seek 时的目标毫秒进度")),
+                    listOf("action")
+                )
+            )
+            .put(
+                tool(
+                    "netease_search_songs",
+                    "搜索网易云曲库，返回歌曲ID、歌名、歌手与时长。",
+                    JSONObject()
+                        .put("keyword", prop("string", "搜索关键词"))
+                        .put("limit", prop("integer", "返回数量(1-20)，默认 6")),
+                    listOf("keyword")
+                )
+            )
+            .put(
+                tool(
+                    "netease_leave_room",
+                    "离开或结束当前的网易云「一起听」房间。"
                 )
             )
     }

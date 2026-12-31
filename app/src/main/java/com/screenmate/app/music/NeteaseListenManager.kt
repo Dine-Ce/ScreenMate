@@ -113,6 +113,55 @@ class NeteaseListenManager(
         heartbeatJob = null
     }
 
+    private fun extractStringList(parent: JSONObject?, key: String): List<String> {
+        if (parent == null) return emptyList()
+        val raw = parent.opt(key) ?: return emptyList()
+        val arr = when (raw) {
+            is JSONArray -> raw
+            is JSONObject -> raw.optJSONArray("result") ?: raw.optJSONArray("list") ?: raw.optJSONArray("ids")
+            else -> null
+        } ?: return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i)
+            val idStr = when (item) {
+                is JSONObject -> item.optString("id", item.optString("songId", ""))
+                else -> item?.toString() ?: ""
+            }.trim()
+            if (idStr.isNotBlank() && idStr != "null") out.add(idStr)
+        }
+        return out
+    }
+
+    private fun findFirstLong(vararg objs: JSONObject?, keys: List<String>): Long {
+        for (o in objs) {
+            if (o == null) continue
+            for (k in keys) {
+                if (!o.has(k) || o.isNull(k)) continue
+                val v = o.opt(k)
+                val num = when (v) {
+                    is Number -> v.toLong()
+                    is String -> v.trim().toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                if (num > 0L) return num
+            }
+        }
+        return 0L
+    }
+
+    private fun findFirstString(vararg objs: JSONObject?, keys: List<String>): String {
+        for (o in objs) {
+            if (o == null) continue
+            for (k in keys) {
+                if (!o.has(k) || o.isNull(k)) continue
+                val v = o.optString(k, "").trim()
+                if (v.isNotBlank() && v != "null") return v
+            }
+        }
+        return ""
+    }
+
     fun getStatusJson(includeLyrics: Boolean = true): JSONObject {
         val c = requireCookie() ?: return JSONObject()
             .put("ok", false)
@@ -128,13 +177,52 @@ class NeteaseListenManager(
         val roomInfo = data.optJSONObject("roomInfo")
         val roomId = roomInfo?.optString("roomId", "")?.ifBlank { currentRoomId } ?: currentRoomId
         val statusObj = data.optJSONObject("status")
-        val songId = statusObj?.optLong("songId", 0L) ?: currentSongId
-        val playStatus = statusObj?.optString("playStatus", "")?.ifBlank { currentPlayStatus } ?: currentPlayStatus
-        val progressMs = statusObj?.optLong("progress", 0L) ?: currentProgressMs
+
+        val checkData = if (inRoom && roomId.isNotBlank()) {
+            NeteaseMusicClient.checkRoom(c, roomId).getOrNull()?.optJSONObject("data")
+        } else null
+        val plRes = if (inRoom && roomId.isNotBlank()) {
+            NeteaseMusicClient.getSyncPlaylist(c, roomId).getOrNull()
+        } else null
+        val plRoot = plRes?.optJSONObject("data")
+        val plData = plRoot?.optJSONObject("playlist") ?: plRoot
+        val plPlayInfo = plRoot?.optJSONObject("playInfo")
+            ?: plData?.optJSONObject("playInfo")
+            ?: checkData?.optJSONObject("playInfo")
+            ?: data.optJSONObject("playInfo")
+        val plStatus = plRoot?.optJSONObject("status")
+            ?: checkData?.optJSONObject("status")
+            ?: roomInfo?.optJSONObject("status")
+
+        val displayStrIds = extractStringList(plData, "displayList")
+            .ifEmpty { extractStringList(plRoot, "displayList") }
+        val displayIds = displayStrIds.mapNotNull { it.toLongOrNull() }
+
+        val resolvedSongId = findFirstLong(
+            statusObj, plPlayInfo, plStatus, plData, plRoot, checkData, roomInfo, data,
+            keys = listOf("songId", "currentSongId", "playingSongId", "targetSongId", "trackId")
+        ).let { found ->
+            when {
+                found > 0L -> found
+                currentSongId > 0L -> currentSongId
+                displayIds.isNotEmpty() -> displayIds.first()
+                else -> 0L
+            }
+        }
+
+        val playStatus = findFirstString(
+            statusObj, plPlayInfo, plStatus, plData, plRoot, checkData, roomInfo, data,
+            keys = listOf("playStatus", "status", "playState")
+        ).ifBlank { currentPlayStatus }
+
+        val progressMs = findFirstLong(
+            statusObj, plPlayInfo, plStatus, plData, plRoot, checkData, roomInfo, data,
+            keys = listOf("progress", "progressMs", "position", "currentTime", "playTime")
+        ).let { if (it > 0L) it else currentProgressMs }
 
         if (inRoom && roomId.isNotBlank()) {
             currentRoomId = roomId
-            if (songId > 0L) currentSongId = songId
+            if (resolvedSongId > 0L) currentSongId = resolvedSongId
             currentPlayStatus = playStatus
             currentProgressMs = progressMs
             lastRoomStatusText = "房间在线 ($roomId)"
@@ -164,9 +252,9 @@ class NeteaseListenManager(
         }
         if (usersArr.length() > 0) out.put("room_users", usersArr)
 
-        if (songId > 0L) {
-            val track = NeteaseMusicClient.getSongDetails(c, listOf(songId)).getOrNull()?.firstOrNull()
-            val songJson = JSONObject().put("song_id", songId)
+        if (resolvedSongId > 0L) {
+            val track = NeteaseMusicClient.getSongDetails(c, listOf(resolvedSongId)).getOrNull()?.firstOrNull()
+            val songJson = JSONObject().put("song_id", resolvedSongId)
             if (track != null) {
                 songJson
                     .put("name", track.name)
@@ -178,40 +266,40 @@ class NeteaseListenManager(
             out.put("current_song", songJson)
 
             if (includeLyrics) {
-                val lines = lyricCache[songId] ?: run {
-                    val (lrc, _) = NeteaseMusicClient.getLyric(c, songId).getOrDefault("" to "")
+                val lines = lyricCache[resolvedSongId] ?: run {
+                    val (lrc, _) = NeteaseMusicClient.getLyric(c, resolvedSongId).getOrDefault("" to "")
                     val parsed = NeteaseMusicClient.parseLrc(lrc)
-                    if (parsed.isNotEmpty()) lyricCache[songId] = parsed
+                    if (parsed.isNotEmpty()) lyricCache[resolvedSongId] = parsed
                     parsed
                 }
                 out.put("lyrics", NeteaseMusicClient.sliceLyricsAround(lines, progressMs))
             }
         }
 
-        if (inRoom && roomId.isNotBlank()) {
-            val pl = NeteaseMusicClient.getSyncPlaylist(c, roomId).getOrNull()
-            val plData = pl?.optJSONObject("data")?.optJSONObject("playlist")
-            val displayIds = mutableListOf<Long>()
-            plData?.optJSONArray("displayList")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    arr.optString(i).toLongOrNull()?.let { displayIds.add(it) }
-                }
+        if (displayIds.isNotEmpty()) {
+            val details = NeteaseMusicClient.getSongDetails(c, displayIds.take(15)).getOrDefault(emptyList())
+            val detailMap = details.associateBy { it.songId }
+            val qArr = JSONArray()
+            displayIds.take(15).forEach { id ->
+                val t = detailMap[id]
+                qArr.put(
+                    JSONObject()
+                        .put("song_id", id)
+                        .put("name", t?.name ?: "")
+                        .put("artists", t?.artists ?: "")
+                )
             }
-            if (displayIds.isNotEmpty()) {
-                val details = NeteaseMusicClient.getSongDetails(c, displayIds.take(15)).getOrDefault(emptyList())
-                val detailMap = details.associateBy { it.songId }
-                val qArr = JSONArray()
-                displayIds.take(15).forEach { id ->
-                    val t = detailMap[id]
-                    qArr.put(
-                        JSONObject()
-                            .put("song_id", id)
-                            .put("name", t?.name ?: "")
-                            .put("artists", t?.artists ?: "")
-                    )
-                }
-                out.put("queue", qArr)
-            }
+            out.put("queue", qArr)
+        }
+
+        if (resolvedSongId == 0L || progressMs == 0L) {
+            out.put(
+                "debug_raw",
+                JSONObject()
+                    .put("status_data", data)
+                    .put("check_data", checkData ?: JSONObject.NULL)
+                    .put("playlist_data", plRoot ?: JSONObject.NULL)
+            )
         }
 
         return out
@@ -308,16 +396,14 @@ class NeteaseListenManager(
 
         val formerSongId = data?.optJSONObject("status")?.optLong("songId", currentSongId) ?: currentSongId
         val plRes = NeteaseMusicClient.getSyncPlaylist(c, roomId).getOrNull()
-        val plObj = plRes?.optJSONObject("data")?.optJSONObject("playlist")
+        val plRoot = plRes?.optJSONObject("data")
+        val plObj = plRoot?.optJSONObject("playlist") ?: plRoot
         val version = plObj?.optJSONArray("version")?.optJSONObject(0)?.optInt("version", 1) ?: 1
         val displayList = mutableListOf<String>()
         if (!replaceQueue) {
-            plObj?.optJSONArray("displayList")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val idStr = arr.optString(i)
-                    if (idStr.isNotBlank() && idStr != targetTrack.songId.toString()) {
-                        displayList.add(idStr)
-                    }
+            extractStringList(plObj, "displayList").forEach { idStr ->
+                if (idStr.isNotBlank() && idStr != targetTrack.songId.toString()) {
+                    displayList.add(idStr)
                 }
             }
         }

@@ -63,6 +63,7 @@ import androidx.compose.runtime.setValue
 import com.screenmate.app.ai.VisionClient
 import com.screenmate.app.music.NeteaseMusicClient
 import com.screenmate.app.music.NeteaseWebLoginDialog
+import com.screenmate.app.xhs.XhsWebLoginDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -369,6 +370,16 @@ private fun StatusTab(
                             "网易云一起听：${settings.neteaseNickname.ifBlank { "已登录" }} · ${runtime.neteaseRoomStatus}"
                         } else {
                             "网易云一起听：未登录（可在「设置」内置登录绑定）"
+                        },
+                        color = p.textMuted,
+                        fontSize = 11.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (settings.xhsCookie.isNotBlank()) {
+                            "小红书后台引擎：${settings.xhsNickname.ifBlank { "已登录" }} · ${runtime.xhsStatus}"
+                        } else {
+                            "小红书后台引擎：未登录（可在「设置」内置登录绑定）"
                         },
                         color = p.textMuted,
                         fontSize = 11.sp
@@ -928,6 +939,13 @@ private fun SettingsTab(
         }
 
         item {
+            XhsAccountCard(
+                settings = settings,
+                onSaveSettings = onSaveSettings
+            )
+        }
+
+        item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(text = "本地 MCP 连接参数", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -981,7 +999,8 @@ private fun SettingsTab(
                             "3. 模式一（横幅引导）：在聊天框让助手下发步骤横幅，切到别的 App 按步骤操作并点横幅里的「截屏」，回聊天框后让助手拉取截图复盘。\n" +
                             "4. 模式二（30分钟悬浮弹幕）：在「设置」页填好视觉模型 API、在「陪玩」页保存固定人设槽位；启动后飘出弹幕，点悬浮球可随时回复弹幕，结束后回主聊天拉取本场流水。\n" +
                             "5. 网易云一起听：在「设置」页通过内置网页登录副号（或粘贴 Cookie），即可通过 MCP 创建/加入一起听房间、后台自动保活心跳、读取当前精确歌词并远程点歌切歌。\n" +
-                            "6. 后续新版本均使用同一固定签名，下载新版 APK 直接覆盖安装即可，无需卸载，人设与配置全部保留。",
+                            "6. 小红书静默引擎：在「设置」页通过内置网页登录小红书账号（并可切到创作页同步发帖态），即可通过 MCP 在后台静默刷推荐、搜笔记、看评论、点赞回复或发布图文笔记。\n" +
+                            "7. 后续新版本均使用同一固定签名，下载新版 APK 直接覆盖安装即可，无需卸载，人设与配置全部保留。",
                         color = p.textSecondary,
                         fontSize = 12.sp,
                         lineHeight = 19.sp
@@ -1136,6 +1155,145 @@ private fun NeteaseMusicCard(
                             } else {
                                 statusHint = "Cookie 无效或已过期，请检查 MUSIC_U 字段"
                             }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun XhsAccountCard(
+    settings: AppSettings,
+    onSaveSettings: (AppSettings) -> Unit
+) {
+    val p = LocalGlassPalette.current
+    val context = LocalContext.current
+    var showWebLogin by remember { mutableStateOf(false) }
+    var statusHint by remember { mutableStateOf<String?>(null) }
+    var showCookieInput by remember { mutableStateOf(false) }
+    var manualCookie by remember(settings.xhsCookie) { mutableStateOf(settings.xhsCookie) }
+
+    if (showWebLogin) {
+        XhsWebLoginDialog(
+            onDismiss = { showWebLogin = false },
+            onLoginSuccess = { acc ->
+                onSaveSettings(
+                    settings.copy(
+                        xhsCookie = acc.cookie,
+                        xhsUserId = acc.userId,
+                        xhsNickname = acc.nickname,
+                        xhsRedId = acc.redId
+                    )
+                )
+                AppStore.updateRuntime {
+                    it.copy(
+                        xhsLoggedIn = true,
+                        xhsNickname = acc.nickname,
+                        xhsStatus = "已登录"
+                    )
+                }
+                showWebLogin = false
+                statusHint = "登录成功：${acc.nickname}${if (acc.redId.isNotBlank()) " (${acc.redId})" else ""}"
+                Toast.makeText(context, "小红书账号绑定成功", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = p.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "小红书静默账号（仅存本机）",
+                    color = p.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            val isLoggedIn = settings.xhsCookie.isNotBlank()
+            Text(
+                text = if (isLoggedIn) {
+                    val idLabel = settings.xhsRedId.ifBlank { settings.xhsUserId }
+                    "已绑定：${settings.xhsNickname.ifBlank { "小红书已登录" }}${if (idLabel.isNotBlank()) " ($idLabel)" else ""} · 后台无头浏览器静默执行"
+                } else {
+                    "在内置网页中登录小红书后，AI 可通过 MCP 在后台静默刷推荐、搜笔记、看评论、点赞回复及发布图文笔记。"
+                },
+                color = p.textMuted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPillButton(
+                    label = if (isLoggedIn) "重新内置登录" else "打开内置登录",
+                    active = !isLoggedIn,
+                    onClick = { showWebLogin = true }
+                )
+                GlassPillButton(
+                    label = if (showCookieInput) "收起 Cookie" else "手动 Cookie",
+                    active = false,
+                    onClick = { showCookieInput = !showCookieInput }
+                )
+                if (isLoggedIn) {
+                    GlassPillButton(
+                        label = "退出",
+                        active = false,
+                        onClick = {
+                            onSaveSettings(
+                                settings.copy(
+                                    xhsCookie = "",
+                                    xhsUserId = "",
+                                    xhsNickname = "",
+                                    xhsRedId = ""
+                                )
+                            )
+                            AppStore.updateRuntime {
+                                it.copy(xhsLoggedIn = false, xhsNickname = "", xhsStatus = "未登录")
+                            }
+                            statusHint = "已清除小红书登录态"
+                        }
+                    )
+                }
+            }
+            if (!statusHint.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(text = statusHint!!, color = p.textSecondary, fontSize = 12.sp)
+            }
+            if (showCookieInput) {
+                Spacer(modifier = Modifier.height(10.dp))
+                GlassTextField(
+                    value = manualCookie,
+                    onValueChange = { manualCookie = it },
+                    placeholder = "粘贴含 web_session=... 的 Cookie",
+                    minLines = 2,
+                    isSecret = true
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                GlassPillButton(
+                    label = "保存 Cookie",
+                    active = true,
+                    onClick = {
+                        val clean = manualCookie.trim()
+                        if (!clean.contains("web_session=")) {
+                            statusHint = "Cookie 中缺少 web_session 字段"
+                        } else {
+                            onSaveSettings(settings.copy(xhsCookie = clean))
+                            AppStore.updateRuntime {
+                                it.copy(xhsLoggedIn = true, xhsStatus = "已保存 Cookie")
+                            }
+                            statusHint = "已保存小红书 Cookie，调用 xhs_status 可刷新账号信息"
+                            showCookieInput = false
                         }
                     }
                 )

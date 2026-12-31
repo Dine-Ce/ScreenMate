@@ -84,7 +84,11 @@ data class AppSettings(
     val apiConfig: ApiConfig = ApiConfig(),
     val neteaseCookie: String = "",
     val neteaseUserId: Long = 0L,
-    val neteaseNickname: String = ""
+    val neteaseNickname: String = "",
+    val xhsCookie: String = "",
+    val xhsUserId: String = "",
+    val xhsNickname: String = "",
+    val xhsRedId: String = ""
 )
 
 data class RuntimeSnapshot(
@@ -99,6 +103,9 @@ data class RuntimeSnapshot(
     val neteaseNickname: String = "",
     val neteaseRoomId: String = "",
     val neteaseRoomStatus: String = "未登录",
+    val xhsLoggedIn: Boolean = false,
+    val xhsNickname: String = "",
+    val xhsStatus: String = "未登录",
     val statusLog: String = "就绪"
 )
 
@@ -155,7 +162,11 @@ object AppStore {
                 ),
                 neteaseCookie = obj.optString("neteaseCookie", ""),
                 neteaseUserId = obj.optLong("neteaseUserId", 0L),
-                neteaseNickname = obj.optString("neteaseNickname", "")
+                neteaseNickname = obj.optString("neteaseNickname", ""),
+                xhsCookie = obj.optString("xhsCookie", ""),
+                xhsUserId = obj.optString("xhsUserId", ""),
+                xhsNickname = obj.optString("xhsNickname", ""),
+                xhsRedId = obj.optString("xhsRedId", "")
             )
         }
     }
@@ -190,6 +201,10 @@ object AppStore {
             .put("neteaseCookie", updated.neteaseCookie)
             .put("neteaseUserId", updated.neteaseUserId)
             .put("neteaseNickname", updated.neteaseNickname)
+            .put("xhsCookie", updated.xhsCookie)
+            .put("xhsUserId", updated.xhsUserId)
+            .put("xhsNickname", updated.xhsNickname)
+            .put("xhsRedId", updated.xhsRedId)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SETTINGS, obj.toString())

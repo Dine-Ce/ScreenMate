@@ -35,6 +35,12 @@ interface McpBridge {
     fun neteaseControl(action: String, progressMs: Long): JSONObject
     fun neteaseSearchSongs(keyword: String, limit: Int): JSONObject
     fun neteaseLeaveRoom(): JSONObject
+    fun xhsGetStatus(): JSONObject
+    fun xhsExplore(limit: Int): JSONObject
+    fun xhsSearch(keyword: String, limit: Int): JSONObject
+    fun xhsGetNote(noteIdOrUrl: String, xsecToken: String): JSONObject
+    fun xhsInteract(noteIdOrUrl: String, xsecToken: String, like: Boolean, comment: String): JSONObject
+    fun xhsPublishNote(title: String, content: String, tags: List<String>, imagePath: String): JSONObject
 }
 
 class LocalMcpServer(private val bridge: McpBridge) {
@@ -400,6 +406,50 @@ class LocalMcpServer(private val bridge: McpBridge) {
                 )
             )
             "netease_leave_room" -> textResult(bridge.neteaseLeaveRoom())
+            "xhs_status" -> textResult(bridge.xhsGetStatus())
+            "xhs_explore" -> textResult(
+                bridge.xhsExplore(
+                    limit = args.optInt("limit", 10).coerceIn(1, 20)
+                )
+            )
+            "xhs_search" -> textResult(
+                bridge.xhsSearch(
+                    keyword = args.optString("keyword", ""),
+                    limit = args.optInt("limit", 10).coerceIn(1, 20)
+                )
+            )
+            "xhs_get_note" -> textResult(
+                bridge.xhsGetNote(
+                    noteIdOrUrl = args.optString("note_id", args.optString("url", "")),
+                    xsecToken = args.optString("xsec_token", "")
+                )
+            )
+            "xhs_interact" -> textResult(
+                bridge.xhsInteract(
+                    noteIdOrUrl = args.optString("note_id", args.optString("url", "")),
+                    xsecToken = args.optString("xsec_token", ""),
+                    like = args.optBoolean("like", false),
+                    comment = args.optString("comment", "")
+                )
+            )
+            "xhs_publish_note" -> {
+                val tagsArr = args.optJSONArray("tags")
+                val tags = mutableListOf<String>()
+                if (tagsArr != null) {
+                    for (i in 0 until tagsArr.length()) {
+                        val t = tagsArr.optString(i, "").trim()
+                        if (t.isNotEmpty()) tags.add(t)
+                    }
+                }
+                textResult(
+                    bridge.xhsPublishNote(
+                        title = args.optString("title", ""),
+                        content = args.optString("content", ""),
+                        tags = tags,
+                        imagePath = args.optString("image_path", "")
+                    )
+                )
+            }
             else -> JSONObject()
                 .put("isError", true)
                 .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "Unknown tool: $name")))
@@ -592,6 +642,70 @@ class LocalMcpServer(private val bridge: McpBridge) {
                 tool(
                     "netease_leave_room",
                     "离开或结束当前的网易云「一起听」房间。"
+                )
+            )
+            .put(
+                tool(
+                    "xhs_status",
+                    "查询小红书后台静默引擎的登录状态、昵称与账号信息。"
+                )
+            )
+            .put(
+                tool(
+                    "xhs_explore",
+                    "在后台静默刷取小红书推荐首页笔记列表（返回 note_id、标题、作者、点赞数、xsec_token 与链接）。",
+                    JSONObject()
+                        .put("limit", prop("integer", "返回笔记数量(1-20)，默认 10"))
+                )
+            )
+            .put(
+                tool(
+                    "xhs_search",
+                    "按关键词在小红书后台搜索笔记列表。",
+                    JSONObject()
+                        .put("keyword", prop("string", "搜索关键词"))
+                        .put("limit", prop("integer", "返回数量(1-20)，默认 10")),
+                    listOf("keyword")
+                )
+            )
+            .put(
+                tool(
+                    "xhs_get_note",
+                    "读取指定小红书笔记的正文内容、作者与热门评论列表。",
+                    JSONObject()
+                        .put("note_id", prop("string", "笔记 ID 或完整笔记 URL"))
+                        .put("xsec_token", prop("string", "可选：列表接口返回的 xsec_token，传入可避免风控拦截")),
+                    listOf("note_id")
+                )
+            )
+            .put(
+                tool(
+                    "xhs_interact",
+                    "对指定小红书笔记执行静默点赞和/或发表评论。",
+                    JSONObject()
+                        .put("note_id", prop("string", "笔记 ID 或完整笔记 URL"))
+                        .put("xsec_token", prop("string", "可选：xsec_token"))
+                        .put("like", prop("boolean", "是否点赞，默认 false"))
+                        .put("comment", prop("string", "可选：要发表的评论文本")),
+                    listOf("note_id")
+                )
+            )
+            .put(
+                tool(
+                    "xhs_publish_note",
+                    "通过小红书创作服务平台后台静默发布图文笔记；未传图片路径时自动生成极简文字卡片图。",
+                    JSONObject()
+                        .put("title", prop("string", "笔记标题（最多20字）"))
+                        .put("content", prop("string", "笔记正文内容"))
+                        .put(
+                            "tags",
+                            JSONObject()
+                                .put("type", "array")
+                                .put("description", "可选话题标签列表（不带#）")
+                                .put("items", JSONObject().put("type", "string"))
+                        )
+                        .put("image_path", prop("string", "可选：本机图片绝对路径；留空则自动生成文字卡片图")),
+                    listOf("title", "content")
                 )
             )
     }

@@ -18,6 +18,7 @@ import com.screenmate.app.data.GuidedTask
 import com.screenmate.app.data.WatchSession
 import com.screenmate.app.music.NeteaseListenManager
 import com.screenmate.app.overlay.OverlayDanmakuController
+import com.screenmate.app.xhs.XhsWebAgent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,6 +53,7 @@ class ScreenMateService : Service(), McpBridge {
     private lateinit var overlayController: OverlayDanmakuController
     private lateinit var mcpServer: LocalMcpServer
     private lateinit var neteaseManager: NeteaseListenManager
+    private lateinit var xhsAgent: XhsWebAgent
     private var watchJob: Job? = null
 
     override fun onCreate() {
@@ -71,6 +73,16 @@ class ScreenMateService : Service(), McpBridge {
         neteaseManager.refreshRuntimeStatus()
         if (AppStore.settings.value.neteaseCookie.isNotBlank()) {
             neteaseManager.startHeartbeatLoop()
+        }
+        xhsAgent = XhsWebAgent(this)
+        if (AppStore.settings.value.xhsCookie.isNotBlank()) {
+            AppStore.updateRuntime {
+                it.copy(
+                    xhsLoggedIn = true,
+                    xhsNickname = AppStore.settings.value.xhsNickname,
+                    xhsStatus = "已登录"
+                )
+            }
         }
         mcpServer = LocalMcpServer(this)
     }
@@ -694,9 +706,34 @@ class ScreenMateService : Service(), McpBridge {
         return neteaseManager.leaveRoom()
     }
 
+    override fun xhsGetStatus(): JSONObject {
+        return xhsAgent.refreshAccountStatus()
+    }
+
+    override fun xhsExplore(limit: Int): JSONObject {
+        return xhsAgent.fetchExploreFeed(limit)
+    }
+
+    override fun xhsSearch(keyword: String, limit: Int): JSONObject {
+        return xhsAgent.searchNotes(keyword, limit)
+    }
+
+    override fun xhsGetNote(noteIdOrUrl: String, xsecToken: String): JSONObject {
+        return xhsAgent.getNoteDetail(noteIdOrUrl, xsecToken)
+    }
+
+    override fun xhsInteract(noteIdOrUrl: String, xsecToken: String, like: Boolean, comment: String): JSONObject {
+        return xhsAgent.interactNote(noteIdOrUrl, xsecToken, like, comment)
+    }
+
+    override fun xhsPublishNote(title: String, content: String, tags: List<String>, imagePath: String): JSONObject {
+        return xhsAgent.publishNote(title, content, tags, imagePath)
+    }
+
     override fun onDestroy() {
         watchJob?.cancel()
         neteaseManager.stopHeartbeatLoop()
+        xhsAgent.destroy()
         overlayController.hideAll()
         captureManager.stop()
         mcpServer.stop()

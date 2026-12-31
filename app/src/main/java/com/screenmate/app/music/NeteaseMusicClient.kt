@@ -1,7 +1,5 @@
 package com.screenmate.app.music
 
-import android.graphics.Bitmap
-import android.graphics.Color
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -16,11 +14,6 @@ data class NeteaseAccount(
     val userId: Long = 0L,
     val nickname: String = "",
     val cookie: String = ""
-)
-
-data class QrLoginSession(
-    val unikey: String,
-    val qrUrl: String
 )
 
 data class SongTrack(
@@ -110,21 +103,6 @@ object NeteaseMusicClient {
             JSONObject().put("code", code).put("raw", respText)
         }
         return json to mergedCookie
-    }
-
-    fun createQrSession(): Result<QrLoginSession> = runCatching {
-        val (json, _) = eapiPost("/api/login/qrcode/unikey", JSONObject().put("type", 3))
-        val key = json.optString("unikey", "")
-        require(key.isNotBlank()) { "获取二维码失败：${json.optString("message", json.toString())}" }
-        QrLoginSession(unikey = key, qrUrl = "https://music.163.com/login?codekey=$key")
-    }
-
-    fun checkQrStatus(unikey: String, existingCookie: String = ""): Result<Pair<JSONObject, String>> = runCatching {
-        eapiPost(
-            "/api/login/qrcode/client/login",
-            JSONObject().put("key", unikey).put("type", 3),
-            existingCookie
-        )
     }
 
     fun fetchAccount(cookie: String): Result<NeteaseAccount> = runCatching {
@@ -415,19 +393,5 @@ object NeteaseMusicClient {
         val roomId = roomRegex.find(trimmed)?.groupValues?.getOrNull(1) ?: return null
         val inviterId = inviterRegex.find(trimmed)?.groupValues?.getOrNull(1) ?: ""
         return roomId to inviterId
-    }
-
-    fun generateQrBitmap(content: String, sizePx: Int = 480): Bitmap? {
-        return runCatching {
-            val writer = com.google.zxing.qrcode.QRCodeWriter()
-            val matrix = writer.encode(content, com.google.zxing.BarcodeFormat.QR_CODE, sizePx, sizePx)
-            val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            for (x in 0 until sizePx) {
-                for (y in 0 until sizePx) {
-                    bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
-                }
-            }
-            bmp
-        }.getOrNull()
     }
 }

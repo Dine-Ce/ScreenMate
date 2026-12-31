@@ -117,7 +117,7 @@ class NeteaseListenManager(
         val c = requireCookie() ?: return JSONObject()
             .put("ok", false)
             .put("error", "netease_not_logged_in")
-            .put("hint", "请先在 ScreenMate 的「设置 -> 网易云一起听」里扫码登录账号")
+            .put("hint", "请先在 ScreenMate 的「设置 -> 网易云一起听」里通过内置登录绑定账号")
 
         val s = AppStore.settings.value
         val statusJson = NeteaseMusicClient.getListenTogetherStatus(c).getOrElse { err ->
@@ -221,7 +221,7 @@ class NeteaseListenManager(
         val c = requireCookie() ?: return JSONObject()
             .put("ok", false)
             .put("error", "netease_not_logged_in")
-            .put("hint", "请先在 ScreenMate 的「设置 -> 网易云一起听」里扫码登录账号")
+            .put("hint", "请先在 ScreenMate 的「设置 -> 网易云一起听」里通过内置登录绑定账号")
 
         val res = NeteaseMusicClient.createRoom(c).getOrElse { err ->
             return JSONObject().put("ok", false).put("error", err.message ?: "create_room_failed")
@@ -251,7 +251,7 @@ class NeteaseListenManager(
         val c = requireCookie() ?: return JSONObject()
             .put("ok", false)
             .put("error", "netease_not_logged_in")
-            .put("hint", "请先在 ScreenMate 的「设置 -> 网易云一起听」里扫码登录账号")
+            .put("hint", "请先在 ScreenMate 的「设置 -> 网易云一起听」里通过内置登录绑定账号")
 
         val parsed = NeteaseMusicClient.parseInviteLink(inviteLinkOrRoomId)
         val roomId = parsed?.first ?: inviteLinkOrRoomId.trim()
@@ -283,7 +283,7 @@ class NeteaseListenManager(
         val c = requireCookie() ?: return JSONObject()
             .put("ok", false)
             .put("error", "netease_not_logged_in")
-            .put("hint", "请先在 ScreenMate 的「设置 -> 网易云一起听」里扫码登录账号")
+            .put("hint", "请先在 ScreenMate 的「设置 -> 网易云一起听」里通过内置登录绑定账号")
 
         val statusJson = NeteaseMusicClient.getListenTogetherStatus(c).getOrNull()
         val data = statusJson?.optJSONObject("data")

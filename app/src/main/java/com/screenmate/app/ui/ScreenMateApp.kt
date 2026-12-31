@@ -62,8 +62,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.screenmate.app.ai.VisionClient
 import com.screenmate.app.music.NeteaseMusicClient
+import com.screenmate.app.music.NeteaseWebLoginDialog
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
@@ -368,7 +368,7 @@ private fun StatusTab(
                         text = if (settings.neteaseCookie.isNotBlank() && settings.neteaseUserId > 0L) {
                             "网易云一起听：${settings.neteaseNickname.ifBlank { "已登录" }} · ${runtime.neteaseRoomStatus}"
                         } else {
-                            "网易云一起听：未登录（可在「设置」扫码绑定）"
+                            "网易云一起听：未登录（可在「设置」内置登录绑定）"
                         },
                         color = p.textMuted,
                         fontSize = 11.sp
@@ -980,7 +980,7 @@ private fun SettingsTab(
                             "2. 复制本地地址（默认 http://127.0.0.1:28765/mcp），在 Kelivo 等客户端的 MCP 设置中新增 HTTP 服务即可直连。\n" +
                             "3. 模式一（横幅引导）：在聊天框让助手下发步骤横幅，切到别的 App 按步骤操作并点横幅里的「截屏」，回聊天框后让助手拉取截图复盘。\n" +
                             "4. 模式二（30分钟悬浮弹幕）：在「设置」页填好视觉模型 API、在「陪玩」页保存固定人设槽位；启动后飘出弹幕，点悬浮球可随时回复弹幕，结束后回主聊天拉取本场流水。\n" +
-                            "5. 网易云一起听：在「设置」页扫码登录副号（或粘贴 Cookie），即可通过 MCP 创建/加入一起听房间、后台自动保活心跳、读取当前精确歌词并远程点歌切歌。\n" +
+                            "5. 网易云一起听：在「设置」页通过内置网页登录副号（或粘贴 Cookie），即可通过 MCP 创建/加入一起听房间、后台自动保活心跳、读取当前精确歌词并远程点歌切歌。\n" +
                             "6. 后续新版本均使用同一固定签名，下载新版 APK 直接覆盖安装即可，无需卸载，人设与配置全部保留。",
                         color = p.textSecondary,
                         fontSize = 12.sp,
@@ -1006,11 +1006,35 @@ private fun NeteaseMusicCard(
     val p = LocalGlassPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var qrBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var qrStatus by remember { mutableStateOf<String?>(null) }
-    var pollingQr by remember { mutableStateOf(false) }
+    var showWebLogin by remember { mutableStateOf(false) }
+    var statusHint by remember { mutableStateOf<String?>(null) }
     var showCookieInput by remember { mutableStateOf(false) }
     var manualCookie by remember(settings.neteaseCookie) { mutableStateOf(settings.neteaseCookie) }
+
+    if (showWebLogin) {
+        NeteaseWebLoginDialog(
+            onDismiss = { showWebLogin = false },
+            onLoginSuccess = { acc ->
+                onSaveSettings(
+                    settings.copy(
+                        neteaseCookie = acc.cookie,
+                        neteaseUserId = acc.userId,
+                        neteaseNickname = acc.nickname
+                    )
+                )
+                AppStore.updateRuntime {
+                    it.copy(
+                        neteaseLoggedIn = true,
+                        neteaseNickname = acc.nickname,
+                        neteaseRoomStatus = "已登录，待进房"
+                    )
+                }
+                showWebLogin = false
+                statusHint = "登录成功：${acc.nickname} (ID: ${acc.userId})"
+                Toast.makeText(context, "网易云账号绑定成功", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -1037,7 +1061,7 @@ private fun NeteaseMusicCard(
                 text = if (isLoggedIn) {
                     "已绑定：${settings.neteaseNickname.ifBlank { "网易云用户" }} (ID: ${settings.neteaseUserId}) · 后台自动保活心跳"
                 } else {
-                    "扫码登录副号后，AI 可直接进你的「一起听」房间、实时看歌词并帮你切歌点歌。"
+                    "在内置网页中登录副号后，AI 可直接进你的「一起听」房间、实时看歌词并帮你切歌点歌。"
                 },
                 color = p.textMuted,
                 fontSize = 12.sp,
@@ -1046,72 +1070,9 @@ private fun NeteaseMusicCard(
             Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GlassPillButton(
-                    label = if (pollingQr) "等待扫码..." else if (isLoggedIn) "重新扫码" else "生成登录二维码",
+                    label = if (isLoggedIn) "重新内置登录" else "打开内置登录",
                     active = !isLoggedIn,
-                    onClick = {
-                        if (pollingQr) return@GlassPillButton
-                        pollingQr = true
-                        qrStatus = "正在生成二维码..."
-                        scope.launch {
-                            val sessionRes = withContext(Dispatchers.IO) { NeteaseMusicClient.createQrSession() }
-                            val session = sessionRes.getOrNull()
-                            if (session == null) {
-                                pollingQr = false
-                                qrStatus = "获取二维码失败：${sessionRes.exceptionOrNull()?.message ?: "网络异常"}"
-                                return@launch
-                            }
-                            qrBitmap = withContext(Dispatchers.Default) {
-                                NeteaseMusicClient.generateQrBitmap(session.qrUrl, 480)
-                            }
-                            qrStatus = "请用网易云音乐 App 扫码确认（截图发给另一台设备或相册扫码均可）"
-                            var done = false
-                            var latestCookie = ""
-                            for (attempt in 1..60) {
-                                delay(2500L)
-                                val check = withContext(Dispatchers.IO) {
-                                    NeteaseMusicClient.checkQrStatus(session.unikey, latestCookie)
-                                }.getOrNull() ?: continue
-                                val json = check.first
-                                latestCookie = check.second
-                                when (json.optInt("code", -1)) {
-                                    800 -> {
-                                        qrStatus = "二维码已过期，请重新点击生成"
-                                        done = true
-                                        break
-                                    }
-                                    801 -> qrStatus = "等待扫码确认..."
-                                    802 -> qrStatus = "已扫码，请在网易云里点击确认登录"
-                                    803 -> {
-                                        val acc = withContext(Dispatchers.IO) {
-                                            NeteaseMusicClient.fetchAccount(latestCookie)
-                                        }.getOrNull()
-                                        val finalCookie = acc?.cookie?.ifBlank { latestCookie } ?: latestCookie
-                                        onSaveSettings(
-                                            settings.copy(
-                                                neteaseCookie = finalCookie,
-                                                neteaseUserId = acc?.userId ?: 0L,
-                                                neteaseNickname = acc?.nickname ?: "网易云用户"
-                                            )
-                                        )
-                                        AppStore.updateRuntime {
-                                            it.copy(
-                                                neteaseLoggedIn = true,
-                                                neteaseNickname = acc?.nickname ?: "网易云用户",
-                                                neteaseRoomStatus = "已登录，待进房"
-                                            )
-                                        }
-                                        qrBitmap = null
-                                        qrStatus = "登录成功：${acc?.nickname ?: "已绑定"}"
-                                        Toast.makeText(context, "网易云账号绑定成功", Toast.LENGTH_SHORT).show()
-                                        done = true
-                                        break
-                                    }
-                                }
-                            }
-                            if (!done) qrStatus = "扫码超时，请重新生成"
-                            pollingQr = false
-                        }
-                    }
+                    onClick = { showWebLogin = true }
                 )
                 GlassPillButton(
                     label = if (showCookieInput) "收起 Cookie" else "手动 Cookie",
@@ -1127,37 +1088,14 @@ private fun NeteaseMusicCard(
                             AppStore.updateRuntime {
                                 it.copy(neteaseLoggedIn = false, neteaseNickname = "", neteaseRoomId = "", neteaseRoomStatus = "未登录")
                             }
-                            qrStatus = "已清除网易云登录态"
+                            statusHint = "已清除网易云登录态"
                         }
                     )
                 }
             }
-            if (!qrStatus.isNullOrBlank()) {
+            if (!statusHint.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Text(text = qrStatus!!, color = p.textSecondary, fontSize = 12.sp)
-            }
-            qrBitmap?.let { bmp ->
-                Spacer(modifier = Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(196.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color.White)
-                            .padding(10.dp)
-                    ) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "网易云登录二维码",
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
+                Text(text = statusHint!!, color = p.textSecondary, fontSize = 12.sp)
             }
             if (showCookieInput) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1174,7 +1112,7 @@ private fun NeteaseMusicCard(
                     active = true,
                     onClick = {
                         scope.launch {
-                            qrStatus = "正在校验 Cookie..."
+                            statusHint = "正在校验 Cookie..."
                             val acc = withContext(Dispatchers.IO) {
                                 NeteaseMusicClient.fetchAccount(manualCookie.trim())
                             }.getOrNull()
@@ -1193,10 +1131,10 @@ private fun NeteaseMusicCard(
                                         neteaseRoomStatus = "已登录，待进房"
                                     )
                                 }
-                                qrStatus = "校验通过：${acc.nickname} (ID: ${acc.userId})"
+                                statusHint = "校验通过：${acc.nickname} (ID: ${acc.userId})"
                                 showCookieInput = false
                             } else {
-                                qrStatus = "Cookie 无效或已过期，请检查 MUSIC_U 字段"
+                                statusHint = "Cookie 无效或已过期，请检查 MUSIC_U 字段"
                             }
                         }
                     }

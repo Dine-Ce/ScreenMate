@@ -16,6 +16,8 @@ import com.screenmate.app.data.DanmakuEntry
 import com.screenmate.app.data.GuidedStep
 import com.screenmate.app.data.GuidedTask
 import com.screenmate.app.data.WatchSession
+import com.screenmate.app.email.Mail163Client
+import com.screenmate.app.fenhin.FenhinClient
 import com.screenmate.app.music.NeteaseListenManager
 import com.screenmate.app.overlay.OverlayDanmakuController
 import com.screenmate.app.xhs.XhsWebAgent
@@ -736,6 +738,38 @@ class ScreenMateService : Service(), McpBridge {
 
     override fun xhsSendMessage(contact: String, message: String): JSONObject {
         return xhsAgent.sendMessage(contact, message)
+    }
+
+    override fun sendEmail(to: String, subject: String, body: String, html: Boolean): JSONObject {
+        return Mail163Client.sendEmail(to = to, subject = subject, body = body, html = html)
+    }
+
+    override fun readEmails(folder: String, limit: Int, unreadOnly: Boolean): JSONObject {
+        return Mail163Client.readEmails(folder = folder, limit = limit, unreadOnly = unreadOnly)
+    }
+
+    override fun searchEmails(query: String, folder: String, limit: Int): JSONObject {
+        return Mail163Client.readEmails(folder = folder, limit = limit, unreadOnly = false, query = query)
+    }
+
+    override fun replyEmail(messageId: String, body: String, html: Boolean): JSONObject {
+        return Mail163Client.replyEmail(messageId = messageId, body = body, html = html)
+    }
+
+    override fun deleteEmail(messageId: String, folder: String): JSONObject {
+        return Mail163Client.deleteEmail(messageId = messageId, folder = folder)
+    }
+
+    override fun fenhinStatus(): JSONObject {
+        return FenhinClient.statusJson()
+    }
+
+    override fun fenhinControl(room: String, mode: Int?, thrust: Int?, vibrate: Int?, suck: Int?, heater: Boolean?): JSONObject {
+        return FenhinClient.control(room = room, newMode = mode, thrust = thrust, vibrate = vibrate, suck = suck, heater = heater)
+    }
+
+    override fun fenhinStop(): JSONObject {
+        return FenhinClient.stop()
     }
 
     override fun onDestroy() {

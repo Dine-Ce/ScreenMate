@@ -88,7 +88,15 @@ data class AppSettings(
     val xhsCookie: String = "",
     val xhsUserId: String = "",
     val xhsNickname: String = "",
-    val xhsRedId: String = ""
+    val xhsRedId: String = "",
+    val emailAddress: String = "",
+    val emailAuthCode: String = "",
+    val emailSmtpHost: String = "smtp.163.com",
+    val emailSmtpPort: Int = 465,
+    val emailImapHost: String = "imap.163.com",
+    val emailImapPort: Int = 993,
+    val fenhinBridgeUrl: String = "",
+    val fenhinRoomCode: String = ""
 )
 
 data class RuntimeSnapshot(
@@ -106,6 +114,7 @@ data class RuntimeSnapshot(
     val xhsLoggedIn: Boolean = false,
     val xhsNickname: String = "",
     val xhsStatus: String = "未登录",
+    val fenhinStatus: String = "未连接",
     val statusLog: String = "就绪"
 )
 
@@ -166,7 +175,15 @@ object AppStore {
                 xhsCookie = obj.optString("xhsCookie", ""),
                 xhsUserId = obj.optString("xhsUserId", ""),
                 xhsNickname = obj.optString("xhsNickname", ""),
-                xhsRedId = obj.optString("xhsRedId", "")
+                xhsRedId = obj.optString("xhsRedId", ""),
+                emailAddress = obj.optString("emailAddress", ""),
+                emailAuthCode = obj.optString("emailAuthCode", ""),
+                emailSmtpHost = obj.optString("emailSmtpHost", "smtp.163.com"),
+                emailSmtpPort = obj.optInt("emailSmtpPort", 465),
+                emailImapHost = obj.optString("emailImapHost", "imap.163.com"),
+                emailImapPort = obj.optInt("emailImapPort", 993),
+                fenhinBridgeUrl = obj.optString("fenhinBridgeUrl", ""),
+                fenhinRoomCode = obj.optString("fenhinRoomCode", "")
             )
         }
     }
@@ -205,6 +222,14 @@ object AppStore {
             .put("xhsUserId", updated.xhsUserId)
             .put("xhsNickname", updated.xhsNickname)
             .put("xhsRedId", updated.xhsRedId)
+            .put("emailAddress", updated.emailAddress)
+            .put("emailAuthCode", updated.emailAuthCode)
+            .put("emailSmtpHost", updated.emailSmtpHost)
+            .put("emailSmtpPort", updated.emailSmtpPort)
+            .put("emailImapHost", updated.emailImapHost)
+            .put("emailImapPort", updated.emailImapPort)
+            .put("fenhinBridgeUrl", updated.fenhinBridgeUrl)
+            .put("fenhinRoomCode", updated.fenhinRoomCode)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_SETTINGS, obj.toString())

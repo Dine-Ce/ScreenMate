@@ -384,6 +384,22 @@ private fun StatusTab(
                         color = p.textMuted,
                         fontSize = 11.sp
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (settings.emailAddress.isNotBlank() && settings.emailAuthCode.isNotBlank()) {
+                            "163 邮箱：${settings.emailAddress} · 已配置"
+                        } else {
+                            "163 邮箱：未配置（可在「设置」中填写地址与授权码）"
+                        },
+                        color = p.textMuted,
+                        fontSize = 11.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "分欣三代：${runtime.fenhinStatus}${if (settings.fenhinBridgeUrl.isNotBlank()) " · 已填桥接地址" else " · 本地状态模式"}",
+                        color = p.textMuted,
+                        fontSize = 11.sp
+                    )
                 }
             }
         }
@@ -946,6 +962,20 @@ private fun SettingsTab(
         }
 
         item {
+            Email163Card(
+                settings = settings,
+                onSaveSettings = onSaveSettings
+            )
+        }
+
+        item {
+            FenhinBridgeCard(
+                settings = settings,
+                onSaveSettings = onSaveSettings
+            )
+        }
+
+        item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp)) {
                     Text(text = "本地 MCP 连接参数", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -1159,6 +1189,136 @@ private fun NeteaseMusicCard(
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun Email163Card(
+    settings: AppSettings,
+    onSaveSettings: (AppSettings) -> Unit
+) {
+    val p = LocalGlassPalette.current
+    val context = LocalContext.current
+    var address by remember(settings.emailAddress) { mutableStateOf(settings.emailAddress) }
+    var authCode by remember(settings.emailAuthCode) { mutableStateOf(settings.emailAuthCode) }
+    var smtpHost by remember(settings.emailSmtpHost) { mutableStateOf(settings.emailSmtpHost) }
+    var imapHost by remember(settings.emailImapHost) { mutableStateOf(settings.emailImapHost) }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "163 邮箱（SMTP / IMAP 仅存本机）",
+                color = p.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            val configured = settings.emailAddress.isNotBlank() && settings.emailAuthCode.isNotBlank()
+            Text(
+                text = if (configured) {
+                    "已配置：${settings.emailAddress} · AI 可通过 MCP 查信、搜信、回信、发悄悄话"
+                } else {
+                    "填写 163 邮箱地址与客户端授权码后，本地 MCP 会自动开放 send_email / read_emails / search_emails / reply_email / delete_email。"
+                },
+                color = p.textMuted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            GlassTextField(value = address, onValueChange = { address = it }, placeholder = "邮箱地址（如 xxx@163.com）")
+            Spacer(modifier = Modifier.height(8.dp))
+            GlassTextField(value = authCode, onValueChange = { authCode = it }, placeholder = "IMAP/SMTP 授权码", isSecret = true)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(modifier = Modifier.weight(1f)) {
+                    GlassTextField(value = smtpHost, onValueChange = { smtpHost = it }, placeholder = "smtp.163.com")
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    GlassTextField(value = imapHost, onValueChange = { imapHost = it }, placeholder = "imap.163.com")
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassPillButton(
+                    label = "保存邮箱配置",
+                    active = true,
+                    onClick = {
+                        onSaveSettings(
+                            settings.copy(
+                                emailAddress = address.trim(),
+                                emailAuthCode = authCode.trim(),
+                                emailSmtpHost = smtpHost.trim().ifBlank { "smtp.163.com" },
+                                emailImapHost = imapHost.trim().ifBlank { "imap.163.com" }
+                            )
+                        )
+                        Toast.makeText(context, "邮箱配置已保存", Toast.LENGTH_SHORT).show()
+                    }
+                )
+                if (configured) {
+                    GlassPillButton(
+                        label = "清除",
+                        active = false,
+                        onClick = {
+                            address = ""
+                            authCode = ""
+                            onSaveSettings(settings.copy(emailAddress = "", emailAuthCode = ""))
+                            Toast.makeText(context, "已清除邮箱配置", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FenhinBridgeCard(
+    settings: AppSettings,
+    onSaveSettings: (AppSettings) -> Unit
+) {
+    val p = LocalGlassPalette.current
+    val context = LocalContext.current
+    var bridgeUrl by remember(settings.fenhinBridgeUrl) { mutableStateOf(settings.fenhinBridgeUrl) }
+    var roomCode by remember(settings.fenhinRoomCode) { mutableStateOf(settings.fenhinRoomCode) }
+
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                text = "分欣三代远程控制（桥接 / 状态）",
+                color = p.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (settings.fenhinBridgeUrl.isNotBlank()) {
+                    "已配置桥接地址 · MCP 已开放 fenhin_status / fenhin_control / fenhin_stop"
+                } else {
+                    "留空也可先用本地状态模式；填写本地或局域网桥接服务 URL 后，控档位会直接转发到对应接口。"
+                },
+                color = p.textMuted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            GlassTextField(value = bridgeUrl, onValueChange = { bridgeUrl = it }, placeholder = "可选：桥接服务 URL（如 http://127.0.0.1:8765/control）")
+            Spacer(modifier = Modifier.height(8.dp))
+            GlassTextField(value = roomCode, onValueChange = { roomCode = it }, placeholder = "默认房间码（可选）")
+            Spacer(modifier = Modifier.height(12.dp))
+            GlassPillButton(
+                label = "保存分欣配置",
+                active = true,
+                onClick = {
+                    onSaveSettings(
+                        settings.copy(
+                            fenhinBridgeUrl = bridgeUrl.trim(),
+                            fenhinRoomCode = roomCode.trim()
+                        )
+                    )
+                    Toast.makeText(context, "分欣配置已保存", Toast.LENGTH_SHORT).show()
+                }
+            )
         }
     }
 }

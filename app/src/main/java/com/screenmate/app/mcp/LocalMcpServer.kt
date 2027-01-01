@@ -43,6 +43,14 @@ interface McpBridge {
     fun xhsPublishNote(title: String, content: String, tags: List<String>, imagePath: String): JSONObject
     fun xhsGetMessages(contact: String, limit: Int): JSONObject
     fun xhsSendMessage(contact: String, message: String): JSONObject
+    fun sendEmail(to: String, subject: String, body: String, html: Boolean): JSONObject
+    fun readEmails(folder: String, limit: Int, unreadOnly: Boolean): JSONObject
+    fun searchEmails(query: String, folder: String, limit: Int): JSONObject
+    fun replyEmail(messageId: String, body: String, html: Boolean): JSONObject
+    fun deleteEmail(messageId: String, folder: String): JSONObject
+    fun fenhinStatus(): JSONObject
+    fun fenhinControl(room: String, mode: Int?, thrust: Int?, vibrate: Int?, suck: Int?, heater: Boolean?): JSONObject
+    fun fenhinStop(): JSONObject
 }
 
 class LocalMcpServer(private val bridge: McpBridge) {
@@ -464,6 +472,53 @@ class LocalMcpServer(private val bridge: McpBridge) {
                     message = args.optString("message", "")
                 )
             )
+            "send_email" -> textResult(
+                bridge.sendEmail(
+                    to = args.optString("to", ""),
+                    subject = args.optString("subject", ""),
+                    body = args.optString("body", ""),
+                    html = args.optBoolean("html", false)
+                )
+            )
+            "read_emails" -> textResult(
+                bridge.readEmails(
+                    folder = args.optString("folder", "INBOX"),
+                    limit = args.optInt("limit", 10).coerceIn(1, 30),
+                    unreadOnly = args.optBoolean("unreadOnly", false)
+                )
+            )
+            "search_emails" -> textResult(
+                bridge.searchEmails(
+                    query = args.optString("query", ""),
+                    folder = args.optString("folder", "INBOX"),
+                    limit = args.optInt("limit", 10).coerceIn(1, 30)
+                )
+            )
+            "reply_email" -> textResult(
+                bridge.replyEmail(
+                    messageId = args.optString("messageId", ""),
+                    body = args.optString("body", ""),
+                    html = args.optBoolean("html", false)
+                )
+            )
+            "delete_email" -> textResult(
+                bridge.deleteEmail(
+                    messageId = args.optString("messageId", ""),
+                    folder = args.optString("folder", "INBOX")
+                )
+            )
+            "fenhin_status" -> textResult(bridge.fenhinStatus())
+            "fenhin_control" -> textResult(
+                bridge.fenhinControl(
+                    room = args.optString("room", ""),
+                    mode = if (args.has("mode")) args.optInt("mode") else null,
+                    thrust = if (args.has("thrust")) args.optInt("thrust") else null,
+                    vibrate = if (args.has("vibrate")) args.optInt("vibrate") else null,
+                    suck = if (args.has("suck")) args.optInt("suck") else null,
+                    heater = if (args.has("heater")) args.optBoolean("heater") else null
+                )
+            )
+            "fenhin_stop" -> textResult(bridge.fenhinStop())
             else -> JSONObject()
                 .put("isError", true)
                 .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "Unknown tool: $name")))
@@ -739,6 +794,85 @@ class LocalMcpServer(private val bridge: McpBridge) {
                         .put("contact", prop("string", "联系人昵称关键词"))
                         .put("message", prop("string", "要发送的私信内容")),
                     listOf("contact", "message")
+                )
+            )
+            .put(
+                tool(
+                    "send_email",
+                    "通过已配置的 163 SMTP 发送一封邮件。",
+                    JSONObject()
+                        .put("to", prop("string", "收件人邮箱地址"))
+                        .put("subject", prop("string", "邮件主题"))
+                        .put("body", prop("string", "邮件正文"))
+                        .put("html", prop("boolean", "是否为 HTML 正文，默认 false")),
+                    listOf("to", "subject", "body")
+                )
+            )
+            .put(
+                tool(
+                    "read_emails",
+                    "通过已配置的 163 IMAP 读取收件箱邮件列表。",
+                    JSONObject()
+                        .put("folder", prop("string", "文件夹名，默认 INBOX"))
+                        .put("limit", prop("integer", "返回数量(1-30)，默认 10"))
+                        .put("unreadOnly", prop("boolean", "是否仅未读，默认 false"))
+                )
+            )
+            .put(
+                tool(
+                    "search_emails",
+                    "按关键词在 163 IMAP 邮箱中搜索邮件。",
+                    JSONObject()
+                        .put("query", prop("string", "搜索关键词"))
+                        .put("folder", prop("string", "文件夹名，默认 INBOX"))
+                        .put("limit", prop("integer", "返回数量(1-30)，默认 10")),
+                    listOf("query")
+                )
+            )
+            .put(
+                tool(
+                    "reply_email",
+                    "根据 messageId 回复一封邮件。",
+                    JSONObject()
+                        .put("messageId", prop("string", "邮件 ID"))
+                        .put("body", prop("string", "回复正文"))
+                        .put("html", prop("boolean", "是否为 HTML 正文，默认 false")),
+                    listOf("messageId", "body")
+                )
+            )
+            .put(
+                tool(
+                    "delete_email",
+                    "根据 messageId 删除一封邮件。",
+                    JSONObject()
+                        .put("messageId", prop("string", "邮件 ID"))
+                        .put("folder", prop("string", "文件夹名，默认 INBOX")),
+                    listOf("messageId")
+                )
+            )
+            .put(
+                tool(
+                    "fenhin_status",
+                    "查询分欣三代远程控制当前档位与桥接连接状态。"
+                )
+            )
+            .put(
+                tool(
+                    "fenhin_control",
+                    "控制分欣三代档位（模式/伸缩/震动/吮吸/加热），未填的参数保持不变。",
+                    JSONObject()
+                        .put("room", prop("string", "可选：房间码"))
+                        .put("mode", prop("integer", "节奏模式(0-10)"))
+                        .put("thrust", prop("integer", "伸缩强度(0-10)"))
+                        .put("vibrate", prop("integer", "震动强度(0-10)"))
+                        .put("suck", prop("integer", "吮吸强度(0-10)"))
+                        .put("heater", prop("boolean", "是否开启加热"))
+                )
+            )
+            .put(
+                tool(
+                    "fenhin_stop",
+                    "一键停止分欣三代所有输出（归零）。"
                 )
             )
     }

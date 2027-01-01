@@ -127,7 +127,7 @@ object Mail163Client {
 
                 val msgId = "<${UUID.randomUUID()}@screenmate.local>"
                 val contentType = if (html) "text/html; charset=UTF-8" else "text/plain; charset=UTF-8"
-                val bodyB64 = Base64.encodeToString(body.toByteArray(StandardCharsets.UTF_8), Base64.MIME_WRAP).replace("\n", "\r\n")
+                val bodyB64 = Base64.encodeToString(body.toByteArray(StandardCharsets.UTF_8), Base64.DEFAULT).replace("\n", "\r\n")
                 val raw = buildString {
                     append("From: ${s.emailAddress}\r\n")
                     append("To: $to\r\n")
